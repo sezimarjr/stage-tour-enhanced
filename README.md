@@ -6,7 +6,6 @@ Play Clone Hero custom songs in **Stage Tour**.
 - Guitar, groove (rhythm/bass) and drums
 - Full stage show for every song: camera cuts, lighting, band moods, crowd sing-alongs
 - The drummer plays the actual drum chart and the singer lip-syncs to the lyrics
-- Autoplay (F8) for recording clean gameplay; autoplayed scores are never submitted
 - One-click launcher with a mod on/off switch and update check
 - The game stays online; custom songs never post to the official leaderboards
 
