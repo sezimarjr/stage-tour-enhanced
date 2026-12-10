@@ -32,6 +32,7 @@ namespace StageTourEnhanced
 
         public static readonly Dictionary<string, Entry> ById = new();
         private static ConfigEntry<string> _folders;
+        public static ConfigEntry<bool> Enabled;
 
         public static bool IsCustom(string id) => id != null && id.StartsWith(IdPrefix, StringComparison.Ordinal) && ById.ContainsKey(id);
 
@@ -40,6 +41,7 @@ namespace StageTourEnhanced
             var defaultFolder = Path.Combine(BepInEx.Paths.GameRootPath, "CustomSongs");
             _folders = config.Bind("Songs", "Folders", defaultFolder,
                 "Folders to scan for custom songs (.sng files or Clone Hero song folders). Separate multiple folders with ';'.");
+            Enabled = config.Bind("Songs", "Enabled", true, "Show custom songs in the song list (takes effect after a restart).");
             Directory.CreateDirectory(defaultFolder);
 
             Scan();
@@ -120,7 +122,7 @@ namespace StageTourEnhanced
             {
                 if (arrays == null || arrays.Length == 0 || ById.Count == 0) return;
                 Ownership.Poll();
-                if (Ownership.Current == Ownership.State.NotOwned) return;
+                if (Ownership.Current == Ownership.State.NotOwned || !Enabled.Value) return;
                 var baseArr = arrays[0];
                 var ptr = (byte*)Raw.ReadPtr(baseArr, "<Ptr>k__BackingField");
                 int len = Raw.ReadInt(baseArr, "<Length>k__BackingField");
@@ -267,7 +269,7 @@ namespace StageTourEnhanced
             return false;
         }
 
-        private static readonly Dictionary<string, RebirthClient.Common.Song.SongNode> FakeNodes = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RebirthClient.Common.Song.SongNode> FakeNodes = new();
 
         private static bool GetSongNodePrefix(string id, ref RebirthClient.Common.Song.SongNode __result)
         {

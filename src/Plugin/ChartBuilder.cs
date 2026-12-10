@@ -25,13 +25,15 @@ namespace StageTourEnhanced
             if (pc.Frets.TryGetValue(Part.Rhythm, out var rhythm)) BuildFrets(chart.FiveFretRhythm, rhythm);
             else if (pc.Frets.TryGetValue(Part.Bass, out var bass)) BuildFrets(chart.FiveFretRhythm, bass);
             if (pc.Drums != null) BuildDrums(chart.FourLaneDrums, pc.Drums);
+            try { if (pc.Vocals != null && pc.Vocals.HasPitchedLead) VocalWriter.Write(chart, pc.Vocals); }
+            catch (Exception e) { Plugin.L.LogWarning("vocals: " + e.Message); }
 
             WriteLong(chart, "_noteEndTime", pc.LastNoteMicros);
             WriteLong(chart, "_endTime", Math.Max(songLengthMicros, pc.LastNoteMicros));
             return chart;
         }
 
-        private static readonly Dictionary<Type, MethodInfo> AddUninitCache = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, MethodInfo> AddUninitCache = new();
 
         internal static byte* AddSlot(Il2CppObjectBase list)
         {

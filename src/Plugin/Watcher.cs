@@ -12,8 +12,8 @@ namespace StageTourEnhanced
 
         private void Update()
         {
-            ApiGuard.Tick();
-            AutoPlay.PollHotkey();
+            ApiGuard.Tick(); Keybinds.PollCapture(); CoopNet.Tick(); Audio.AudioOptions.Tick(); Display.FocusTick(); Display.Tick(); DisconnectGuard.Tick(); TourSync.Tick(); LocalCoopTour.Tick(); CoopDesires.Tick();
+           
             if (Time.unscaledTime < _next) return;
             _next = Time.unscaledTime + 2f;
 

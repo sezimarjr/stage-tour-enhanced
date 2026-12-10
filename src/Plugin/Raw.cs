@@ -7,7 +7,7 @@ namespace StageTourEnhanced
 {
     internal static unsafe class Raw
     {
-        private static readonly Dictionary<(IntPtr, string), int> OffsetCache = new();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(IntPtr, string), int> OffsetCache = new();
 
         public static int FieldOffset(Il2CppObjectBase obj, string fieldName)
         {

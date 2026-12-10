@@ -41,15 +41,15 @@ namespace StageTourEnhanced
             FillNative(d._HihatAnimations_k__BackingField, new List<long> { 0 }, (p, t) => { *(long*)p = t; *(long*)(p + 8) = 0; p[8] = 0; });
         }
 
-        private static void FillNative<T>(Il2CppObjectBase list, List<T> items, WriteRaw<T> write)
+        internal static void FillNative<T>(Il2CppObjectBase list, List<T> items, WriteRaw<T> write)
         {
             if (list == null) { Plugin.L.LogWarning("venue: native list missing"); return; }
             ChartBuilder.ClearList(list);
             foreach (var it in items) write(ChartBuilder.AddSlot(list), it);
         }
-        private delegate void WriteRaw<T>(byte* slot, T item);
+        internal delegate void WriteRaw<T>(byte* slot, T item);
 
-        private static void FillManaged<T>(Il2CppObjectBase list, List<T> items, Func<T, (long us, IntPtr obj)> map)
+        internal static void FillManaged<T>(Il2CppObjectBase list, List<T> items, Func<T, (long us, IntPtr obj)> map)
         {
             if (list == null) { Plugin.L.LogWarning("venue: managed list missing"); return; }
             var oldBuf = Raw.ReadPtr(list, "_buffer");

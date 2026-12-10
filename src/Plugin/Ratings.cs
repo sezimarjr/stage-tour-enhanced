@@ -35,6 +35,32 @@ namespace StageTourEnhanced
                     bandParts.Add(ExpertRating(d));
                 }
             }
+            if (pc.Vocals != null && pc.Vocals.HasPitchedLead)
+            {
+                var notes = pc.Vocals.Parts[0].Notes.Where(n => n.End > n.Start).OrderBy(n => n.Start).ToList();
+                if (notes.Count > 1)
+                {
+                    double secs = Math.Max(1, (notes[^1].End - notes[0].Start) / 1e6);
+                    double density = notes.Count / secs;
+                    double peak = PeakPerSecond(notes.Select(n => n.Start).ToList());
+                    var pitched = notes.Where(n => !n.Talkie && n.Pitch > 0).Select(n => n.Pitch).ToList();
+                    double range = pitched.Count > 1 ? pitched.Max() - pitched.Min() : 0;
+                    double jumps = pitched.Count > 1 ? pitched.Zip(pitched.Skip(1), (a, b) => Math.Abs(a - b)).Average() : 0;
+                    double talkie = notes.Count(n => n.Talkie) / (double)notes.Count;
+                    double sung = notes.Sum(n => (n.End - n.Start) / 1e6) / secs;
+                    double rating = Math.Min(10, Scale(density) * 0.5 + Math.Min(10, range / 2.4) * 0.3 + Math.Min(10, jumps) * 0.2 + 1);
+                    root["Vocals"] = new JsonObject
+                    {
+                        ["Rating"] = Round(rating),
+                        ["Density"] = Round(Scale(density)),
+                        ["Peak"] = Round(Scale(peak)),
+                        ["Pitch"] = Round(Math.Min(10, range / 2.4)),
+                        ["Breath"] = Round(Math.Min(10, sung * 10)),
+                        ["Talkie"] = Round(talkie * 10),
+                    };
+                    bandParts.Add(rating);
+                }
+            }
             root["Band"] = Round(bandParts.Count > 0 ? bandParts.Average() : 0);
             return root;
         }

@@ -51,6 +51,22 @@ namespace StageTourEnhanced.Audio
 
         [DllImport(Lib)] public static extern int FMOD_Studio_System_GetEvent(IntPtr system, byte* path, out IntPtr description);
         [DllImport(Lib)] public static extern int FMOD_Studio_System_FlushCommands(IntPtr system);
+        [DllImport(Lib)] public static extern int FMOD_Studio_System_GetBus(IntPtr system, byte* path, out IntPtr bus);
+        [DllImport(Lib)] public static extern int FMOD_Studio_System_GetVCA(IntPtr system, byte* path, out IntPtr vca);
+        [DllImport(Lib)] public static extern int FMOD_Studio_System_GetBankCount(IntPtr system, out int count);
+        [DllImport(Lib)] public static extern int FMOD_Studio_System_GetBankList(IntPtr system, IntPtr* array, int capacity, out int count);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bank_GetPath(IntPtr bank, byte* path, int size, out int retrieved);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bank_GetBusList(IntPtr bank, IntPtr* array, int capacity, out int count);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bank_GetVCAList(IntPtr bank, IntPtr* array, int capacity, out int count);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bank_GetEventList(IntPtr bank, IntPtr* array, int capacity, out int count);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bus_GetPath(IntPtr bus, byte* path, int size, out int retrieved);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bus_SetMute(IntPtr bus, int mute);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bus_SetVolume(IntPtr bus, float volume);
+        [DllImport(Lib)] public static extern int FMOD_Studio_Bus_GetVolume(IntPtr bus, out float volume, out float finalvolume);
+        [DllImport(Lib)] public static extern int FMOD_Studio_VCA_GetPath(IntPtr vca, byte* path, int size, out int retrieved);
+        [DllImport(Lib)] public static extern int FMOD_Studio_VCA_SetVolume(IntPtr vca, float volume);
+        [DllImport(Lib)] public static extern int FMOD_Studio_EventDescription_GetPath(IntPtr desc, byte* path, int size, out int retrieved);
+        [DllImport(Lib)] public static extern int FMOD_Studio_EventDescription_GetParameterDescriptionCount(IntPtr desc, out int count);
         [DllImport(Lib)] public static extern int FMOD_Studio_EventDescription_CreateInstance(IntPtr description, out IntPtr instance);
         [DllImport(Lib)] public static extern int FMOD_Studio_EventInstance_SetUserData(IntPtr instance, IntPtr userdata);
         [DllImport(Lib)] public static extern int FMOD_Studio_EventInstance_GetUserData(IntPtr instance, out IntPtr userdata);

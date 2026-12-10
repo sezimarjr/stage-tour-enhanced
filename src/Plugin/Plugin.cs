@@ -13,14 +13,16 @@ namespace StageTourEnhanced
     {
         public const string GUID = "com.reuben.stagetourenhanced";
         public const string NAME = "Stage Tour Enhanced";
-        public const string VERSION = "0.5.1";
+        public const string VERSION = "0.6.0";
 
         internal static ManualLogSource L;
         internal static string DataDir;
+        internal static BepInEx.Configuration.ConfigFile Cfg;
 
         public override void Load()
         {
             L = Log;
+            Cfg = Config;
             DataDir = Path.Combine(Paths.BepInExRootPath, "StageTourEnhanced");
             Directory.CreateDirectory(DataDir);
 
@@ -31,7 +33,16 @@ namespace StageTourEnhanced
             SentryBlock.CloseIfRunning();
             ApiGuard.Apply(harmony);
             CustomSongs.Init(Config, harmony);
-            AutoPlay.Init(Config, harmony);
+            Keybinds.Init(Config, harmony);
+            ModMenu.Init(harmony);
+            CoopNet.Init(harmony);
+            Audio.AudioOptions.Init(Config, harmony);
+            Display.Init(Config, harmony);
+            DisconnectGuard.Init(Config, harmony);
+            TourHud.Init(Config, harmony);
+            TourSync.Init(Config);
+            PartyTour.Init(harmony);
+            LocalCoopTour.Init(harmony); CoopDesires.Init(harmony); BandSetup.Init(harmony); TourSongFilter.Init(harmony);
 
             ClassInjector.RegisterTypeInIl2Cpp<Watcher>();
             AddComponent<Watcher>();
