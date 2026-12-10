@@ -131,19 +131,34 @@ namespace StageTourEnhanced
                 var songs = root["Songs"]!.AsObject();
                 var genres = root["Genres"] as JsonObject;
 
+                int added = 0, skipped = 0;
                 foreach (var (id, e) in ById)
                 {
-                    songs[id] = BuildManifestEntry(e);
-                    var g = GenreOf(e);
-                    if (genres != null && !genres.ContainsKey(g)) genres[g] = new JsonArray();
+                    // One odd song (missing tempo, strange numbers in its song.ini...) must never hide the rest.
+                    try
+                    {
+                        var node = BuildManifestEntry(e);
+                        node.ToJsonString(); // throws here, not later for the whole list, if the entry can't be written
+                        songs[id] = node;
+                        var g = GenreOf(e);
+                        if (genres != null && !genres.ContainsKey(g)) genres[g] = new JsonArray();
+                        added++;
+                    }
+                    catch (Exception ex)
+                    {
+                        skipped++;
+                        songs.Remove(id);
+                        Plugin.L.LogWarning($"Skipping {e.Song.SourcePath}: couldn't add it to the song list ({ex.Message})");
+                    }
                 }
+                if (skipped > 0) Plugin.L.LogWarning($"{skipped} custom song(s) skipped, {added} added.");
 
                 var bytes = Encoding.UTF8.GetBytes(root.ToJsonString());
                 var newArr = RebirthCommon.IO.Native.NativeArray<byte>.Alloc(bytes.Length);
                 var dst = (byte*)Raw.ReadPtr(newArr, "<Ptr>k__BackingField");
                 fixed (byte* s = bytes) Buffer.MemoryCopy(s, dst, bytes.Length, bytes.Length);
                 arrays[0] = newArr;
-                Plugin.L.LogInfo($"Merged {ById.Count} custom song(s) into the song manifest");
+                Plugin.L.LogInfo($"Merged {added} custom song(s) into the song manifest");
             }
             catch (Exception ex)
             {
@@ -169,19 +184,19 @@ namespace StageTourEnhanced
             {
                 ["Song"] = new JsonObject
                 {
-                    ["Name"] = ini.Name,
-                    ["Artist"] = ini.Artist,
-                    ["Album"] = ini.Album,
+                    ["Name"] = ini.Name ?? Path.GetFileNameWithoutExtension(e.Song.SourcePath),
+                    ["Artist"] = ini.Artist ?? "",
+                    ["Album"] = ini.Album ?? "",
                     ["Genre"] = new JsonArray(GenreOf(e)),
                     ["Year"] = ini.Year,
                     ["AlbumTrack"] = ini.GetInt("album_track", 0),
                     ["SongLength"] = e.LengthMs,
-                    ["BPM"] = e.Bpm,
+                    ["BPM"] = double.IsFinite(e.Bpm) && e.Bpm > 0 ? e.Bpm : 120.0,
                     ["Cover"] = false,
                 },
                 ["Chart"] = new JsonObject
                 {
-                    ["Author"] = new JsonArray(ini.Charter),
+                    ["Author"] = new JsonArray(ini.Charter ?? ""),
                     ["PreviewStart"] = preview,
                     ["PreviewEnd"] = Math.Min(e.LengthMs, preview + 30_000),
                     ["AudioStart"] = 0,

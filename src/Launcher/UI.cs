@@ -818,6 +818,7 @@ namespace StageTourEnhanced.Launcher
         {
             Cursor = Cursors.WaitCursor;
             try { _songList = _game.Exists ? SongInfo.Scan(SongRoots()) : new List<SongInfo>(); }
+            catch (Exception e) { _songList = _songList ?? new List<SongInfo>(); MessageBox.Show(this, "Couldn't read all your song folders:\r\n" + e.Message, Text); }
             finally { Cursor = Cursors.Default; }
             _songs.SetSongs(_songList);
             ShowSong(_songs.Selected);
@@ -896,6 +897,13 @@ namespace StageTourEnhanced.Launcher
 
         void EditFolders()
         {
+            // The running game keeps its own copy of the settings and writes it back when a Mod-tab option
+            // changes, which would drop folders added here. So folders are only changed while it's closed.
+            if (GameRunning())
+            {
+                MessageBox.Show(this, "Close Stage Tour first, then change your song folders.\r\n\r\n(The game saves its settings over the file while it's open.)", Text);
+                return;
+            }
             using (var dlg = new SettingsDialog(_game, ExtraFolders()))
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) { if (dlg.GameDirChanged) { _game.Dir = dlg.GameDir; ReloadSongs(); } return; }

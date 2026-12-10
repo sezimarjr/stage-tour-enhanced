@@ -301,15 +301,33 @@ namespace StageTourEnhanced.Launcher
         public static List<SongInfo> Scan(IEnumerable<string> roots)
         {
             var list = new List<SongInfo>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var root in roots)
             {
-                if (!Directory.Exists(root)) continue;
-                foreach (var f in Directory.EnumerateFiles(root, "*.sng", SearchOption.AllDirectories)) list.Add(Read(f));
-                foreach (var d in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
-                    if (IsSongFolder(d)) list.Add(Read(d));
-                if (IsSongFolder(root)) list.Add(Read(root));
+                try { if (!Directory.Exists(root)) continue; } catch { continue; }
+                // Walk one folder at a time: a folder we can't open (no permission, path too long, a broken
+                // link) is skipped on its own instead of stopping the whole scan.
+                var stack = new Stack<string>();
+                stack.Push(root);
+                while (stack.Count > 0)
+                {
+                    var dir = stack.Pop();
+                    string[] files, dirs;
+                    try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
+                    catch { continue; }
+                    foreach (var f in files)
+                        if (f.EndsWith(".sng", StringComparison.OrdinalIgnoreCase) && seen.Add(f)) list.Add(Read(f));
+                    bool isSong = false;
+                    foreach (var f in files)
+                    {
+                        var n = System.IO.Path.GetFileName(f);
+                        if (n.Equals("notes.chart", StringComparison.OrdinalIgnoreCase) || n.Equals("notes.mid", StringComparison.OrdinalIgnoreCase)) { isSong = true; break; }
+                    }
+                    if (isSong && seen.Add(dir)) list.Add(Read(dir));
+                    foreach (var d in dirs) stack.Push(d);
+                }
             }
-            return list.OrderBy(s => s.SortKey, StringComparer.CurrentCultureIgnoreCase).ThenBy(s => s.Artist, StringComparer.CurrentCultureIgnoreCase).ToList();
+            return list.OrderBy(s => s.SortKey ?? "", StringComparer.CurrentCultureIgnoreCase).ThenBy(s => s.Artist ?? "", StringComparer.CurrentCultureIgnoreCase).ToList();
         }
     }
 
