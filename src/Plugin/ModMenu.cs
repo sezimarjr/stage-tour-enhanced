@@ -262,6 +262,8 @@ namespace StageTourEnhanced
                 var label = go.transform.Find("Text")?.GetComponent<TMP_Text>();
                 if (label != null) label.text = text;
                 var field = go.GetComponent<ToggleField>();
+                // Copied rows keep the original's hidden links to game settings: drop them.
+                if (field != null) field._onValueChanged = new UnityEvent<bool>();
                 _inits.Add(() => field.Initialize(get(), Conv<UnityAction<bool>, bool>(set)));
             }
 
@@ -271,6 +273,7 @@ namespace StageTourEnhanced
                 var label = go.transform.Find("Text")?.GetComponent<TMP_Text>();
                 if (label != null) label.text = text;
                 var field = go.GetComponent<SliderField>();
+                if (field != null) field._onValueChanged = new UnityEvent<double>();
                 _inits.Add(() =>
                 {
                     field.Initialize(get(), Conv<UnityAction<int>, int>(set),
@@ -292,6 +295,9 @@ namespace StageTourEnhanced
                 var label = go.transform.Find("Text")?.GetComponent<TMP_Text>();
                 if (label != null) label.text = text;
                 var field = go.GetComponent<CarouselField>();
+                // The template is the game's Language picker: without this, changing one of our options
+                // also changed the game's language.
+                if (field != null) field._onValueChanged = new UnityEvent<int>();
                 _inits.Add(() =>
                 {
                     field._disableLocalization = true;

@@ -151,7 +151,45 @@ namespace StageTourEnhanced.Audio
                 catch (Exception e) { Plugin.L.LogWarning($"[audio] {song.Ini.Name}: could not decode {file}: {e.Message}"); }
             }
             Trace.Write($"audio: decoded {decoded.Count} stems of '{song.Ini.Name}' in {sw.ElapsedMilliseconds} ms");
+            MeasureShares(song, decoded);
             return decoded;
+        }
+
+        /// How much of the song's loudness each game stem carries (0..1), for the current custom song.
+        /// Used so that muting a missed part can't silence a chart whose audio is mostly in one file.
+        public static volatile Dictionary<string, double> StemShare = new(StringComparer.OrdinalIgnoreCase);
+
+        private static void MeasureShares(CustomSong song, Dictionary<string, PcmBuffer> decoded)
+        {
+            try
+            {
+                var energy = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (gameStem, sources) in StemSources)
+                {
+                    double e = 0;
+                    foreach (var src in sources)
+                    {
+                        if (!decoded.TryGetValue(src, out var pcm) || pcm?.Samples == null) continue;
+                        var a = pcm.Samples;
+                        for (int i = 0; i < a.Length; i += 61) { double v = a[i]; e += v * v; }
+                    }
+                    if (e > 0) energy[gameStem] = e;
+                }
+                double total = 0;
+                foreach (var v in energy.Values) total += v;
+                var shares = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                if (total > 0) foreach (var (k, v) in energy) shares[k] = v / total;
+                StemShare = shares;
+                var parts = new List<string>();
+                foreach (var (k, v) in shares) parts.Add($"{k} {v:P0}");
+                Plugin.L.LogInfo($"[audio] {song.Ini.Name}: loudness by stem: {string.Join(", ", parts)}");
+            }
+            catch (Exception e) { Plugin.L.LogWarning("[audio] couldn't measure stems: " + e.Message); }
+        }
+
+        public static string StemName(int index)
+        {
+            return StemEnumNames.TryGetValue((RebirthCommon.Info.SongStem)index, out var n) ? n : null;
         }
 
         private static PcmBuffer Decode(IntPtr core, byte[] data)

@@ -9,6 +9,12 @@ namespace StageTourEnhanced
     {
         public static void Init(Harmony harmony)
         {
+            // The Tour result is trimmed to one player (Tour only accepts one), but the game's achievement
+            // step then looks up every player in the band and runs off the end of the list, which aborted
+            // the end of the song (stuck on the highway). Skip achievements for that song instead.
+            var ach = AccessTools.Method(typeof(RebirthClient.Common.Achievements.AchievementManager), "ApplyResultStats");
+            if (ach != null) harmony.Patch(ach, finalizer: new HarmonyMethod(typeof(LocalCoopTour), nameof(AchievementFinalizer)));
+
             var gm = typeof(RebirthClient.Gameplay.GameplayManager);
             var check = AccessTools.Method(gm, "CheckBandFailed");
             if (check != null) harmony.Patch(check, prefix: new HarmonyMethod(typeof(LocalCoopTour), nameof(CheckBandFailedPrefix)));
@@ -40,6 +46,14 @@ namespace StageTourEnhanced
                 }
             }
             catch (Exception e) { Plugin.L.LogWarning("LocalCoopTour vocal layout: " + e.Message); _frame = 1; }
+        }
+
+        private static Exception AchievementFinalizer(Exception __exception)
+        {
+            if (__exception == null) return null;
+            if (!TourSync.Enabled.Value) return __exception;
+            Plugin.L.LogWarning("Co-op Tour: skipped achievements for this song (" + __exception.GetType().Name + ").");
+            return null;
         }
 
         private static bool InTour(RebirthClient.Gameplay.GameplayManager gm = null)

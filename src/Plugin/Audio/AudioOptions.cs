@@ -52,7 +52,45 @@ namespace StageTourEnhanced.Audio
             h.Patch(m, postfix: new HarmonyMethod(typeof(AudioOptions), postfix));
         }
 
-        private static void MutePostfix(ref float __result) { if (!MuteOnMiss.Value) __result = 0f; }
+        private static void MutePostfix(RebirthClient.Common.Playback.GameplayStemInfo __instance, ref float __result)
+        {
+            if (!MuteOnMiss.Value) { __result = 0f; return; }
+            if (__result <= 0f || !ApiGuard.CustomSongActive) return;
+            try
+            {
+                // Custom charts often don't split their audio cleanly (a missing bass track falls back to the
+                // backing track, or one file holds the whole mix). Never mute the backing track, and only
+                // half-mute a stem that carries most of the song, so a miss can't silence everything.
+                var stem = StemOf(__instance);
+                if (stem == null) return;
+                if (stem == "BackingTrack") { __result = 0f; return; }
+                if (CustomAudio.StemShare.TryGetValue(stem, out var share) && share > 0.45) __result = Math.Min(__result, 0.5f);
+            }
+            catch { }
+        }
+
+        private static IntPtr _stemsFor;
+        private static readonly Dictionary<IntPtr, string> _stemByInfo = new();
+        private static float _nextLookup;
+
+        private static string StemOf(RebirthClient.Common.Playback.GameplayStemInfo info)
+        {
+            if (_stemByInfo.TryGetValue(info.Pointer, out var name)) return name;
+            if (Time.unscaledTime < _nextLookup) return null;
+            _nextLookup = Time.unscaledTime + 1f;
+            var gm = UnityEngine.Object.FindObjectOfType<RebirthClient.Gameplay.GameplayManager>();
+            var arr = gm?._stems?._stemMutingInfo;
+            if (arr == null) return null;
+            if (gm.Pointer != _stemsFor) { _stemByInfo.Clear(); _stemsFor = gm.Pointer; }
+            for (int i = 0; i < arr.Length; i++)
+            {
+                var e = arr[i];
+                if (e == null) continue;
+                var n = CustomAudio.StemName(i);
+                if (n != null) _stemByInfo[e.Pointer] = n;
+            }
+            return _stemByInfo.TryGetValue(info.Pointer, out name) ? name : null;
+        }
         private static void PitchPostfix(ref float __result) { if (!WhammyPitch.Value) __result = 1f; }
 
         public static void MarkDirty() => _dirty = true;
