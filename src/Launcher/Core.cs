@@ -246,7 +246,7 @@ namespace StageTourEnhanced.Launcher
                     var ini = System.IO.Path.Combine(path, "song.ini");
                     meta = File.Exists(ini) ? ReadIni(ini) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 }
-                s.Name = Get(meta, "name") ?? System.IO.Path.GetFileNameWithoutExtension(path);
+                s.Name = Get(meta, "name") ?? (s.Kind == ".sng" ? System.IO.Path.GetFileNameWithoutExtension(path) : System.IO.Path.GetFileName(path.TrimEnd('\\', '/')));
                 s.Artist = Get(meta, "artist") ?? "";
                 s.Charter = Get(meta, "charter") ?? Get(meta, "frets") ?? "";
                 s.Album = Get(meta, "album") ?? "";
