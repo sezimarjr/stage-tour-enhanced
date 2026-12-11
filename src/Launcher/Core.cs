@@ -265,7 +265,7 @@ namespace StageTourEnhanced.Launcher
         static Dictionary<string, string> ReadIni(string file)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var raw in File.ReadAllLines(file))
+            foreach (var raw in ReadText(file).Split('\n'))
             {
                 var line = raw.Trim();
                 int eq = line.IndexOf('=');
@@ -273,6 +273,16 @@ namespace StageTourEnhanced.Launcher
                 d[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
             }
             return d;
+        }
+
+        // Same as the mod: UTF-16 with a byte order mark, else UTF-8, else Latin-1 (older song.ini files).
+        static string ReadText(string file)
+        {
+            var b = File.ReadAllBytes(file);
+            if (b.Length >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))) return File.ReadAllText(file);
+            int start = b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF ? 3 : 0;
+            try { return new UTF8Encoding(false, true).GetString(b, start, b.Length - start); }
+            catch (DecoderFallbackException) { return Encoding.GetEncoding(28591).GetString(b, start, b.Length - start); }
         }
 
         static Dictionary<string, string> ReadSngMetadata(string file)
