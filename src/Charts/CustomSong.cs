@@ -55,6 +55,11 @@ namespace StageTourEnhanced.Charts
                 }
             s.AlbumArtFileName = list.FirstOrDefault(n => n.StartsWith("album.", StringComparison.OrdinalIgnoreCase));
 
+            // No name in song.ini (or the .sng metadata): use the file or folder name, like the launcher does,
+            // instead of "Unknown Song".
+            if (s.Ini.Get("name") == null)
+                s.Ini.Values["name"] = s.IsSng ? Path.GetFileNameWithoutExtension(path) : Path.GetFileName(path.TrimEnd('\\', '/'));
+
             s.Id = "custom_" + ShortHash(s.ReadFile(s.ChartFileName));
             return s;
         }
