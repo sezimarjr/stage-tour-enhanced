@@ -19,12 +19,7 @@ namespace StageTourEnhanced.Charts
 
         public static ChartData Read(byte[] bytes) => Read(Decode(bytes));
 
-        public static string Decode(byte[] bytes)
-        {
-            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
-            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
-            return Encoding.UTF8.GetString(bytes).TrimStart('﻿');
-        }
+        public static string Decode(byte[] bytes) => TextDecoding.Decode(bytes);
 
         public static ChartData Read(string text)
         {

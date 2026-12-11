@@ -165,10 +165,6 @@ namespace StageTourEnhanced.Charts
             return t;
         }
 
-        private static string DecodeText(byte[] b, int p, int len)
-        {
-            try { return Encoding.UTF8.GetString(b, p, len); }
-            catch { return Encoding.Latin1.GetString(b, p, len); }
-        }
+        private static string DecodeText(byte[] b, int p, int len) => TextDecoding.Decode(b, p, len);
     }
 }
