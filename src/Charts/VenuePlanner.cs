@@ -77,12 +77,15 @@ namespace StageTourEnhanced.Charts
             _ => MoodNeutral,
         };
 
+        // Palette names are looked up case-sensitively, and every venue spells this one "neutral_Verse".
+        private const string NeutralVerse = "neutral_Verse";
+
         private static string LightFor(Style s, Kind k, int index) => (s, k) switch
         {
-            (_, Kind.Intro) => "neutral_verse",
+            (_, Kind.Intro) => NeutralVerse,
             (Style.Metal, Kind.Verse) => "metal_verse",
             (Style.Pop, Kind.Verse) => "pop_verse",
-            (_, Kind.Verse) => index % 2 == 0 ? "neutral_verse" : "harmonious_1",
+            (_, Kind.Verse) => index % 2 == 0 ? NeutralVerse : "harmonious_1",
             (_, Kind.PreChorus) => index % 2 == 0 ? "cool_1" : "cool_2",
             (Style.Metal, Kind.Chorus) => "metal_chorus",
             (Style.Pop, Kind.Chorus) => "pop_chorus",
