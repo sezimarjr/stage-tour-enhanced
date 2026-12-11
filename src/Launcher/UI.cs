@@ -515,8 +515,8 @@ namespace StageTourEnhanced.Launcher
             string state; Color sc;
             if (!_game.Exists) { state = "Game not found"; sc = Theme.Bad; }
             else if (v == null) { state = "Not installed"; sc = Theme.Warn; }
-            else if (pv != null && Version.Parse(pv) > Version.Parse(v)) { state = "Update ready: v" + pv; sc = Theme.Warn; }
-            else if (_latest != null && Version.Parse(_latest) > Version.Parse(v)) { state = "v" + _latest + " out now"; sc = Theme.Warn; }
+            else if (IsNewer(pv, v)) { state = "Update ready: v" + pv; sc = Theme.Warn; }
+            else if (IsNewer(_latest, v)) { state = "v" + _latest + " out now"; sc = Theme.Warn; }
             else { state = "Up to date"; sc = Theme.Good; }
             using (var f = Theme.Head(15f)) using (var tb = new SolidBrush(Theme.Text)) using (var sb2 = new SolidBrush(sc))
             {
@@ -712,13 +712,30 @@ namespace StageTourEnhanced.Launcher
                     {
                         wc.Headers.Add("User-Agent", "StageTourEnhancedLauncher");
                         var json = wc.DownloadString("https://api.github.com/repos/" + GitHubRepo + "/releases/latest");
-                        var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+                        var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"[vV]?([0-9.]+)\"");
                         if (m.Success) BeginInvoke((Action)(() => { _latest = m.Groups[1].Value; DescribeMenu(); }));
                     }
                 }
                 catch { }
             }) { IsBackground = true };
             t.Start();
+        }
+
+        // Runs while the menu is painted, so a version that doesn't parse ("?" when the DLL can't be read,
+        // a tag like "v1") must never throw.
+        static Version ParseVersion(string s)
+        {
+            if (s == null) return null;
+            s = s.Trim().TrimStart('v', 'V');
+            if (s.IndexOf('.') < 0) s += ".0";
+            Version v;
+            return Version.TryParse(s, out v) ? v : null;
+        }
+
+        static bool IsNewer(string candidate, string current)
+        {
+            var a = ParseVersion(candidate); var b = ParseVersion(current);
+            return a != null && b != null && a > b;
         }
 
         string PayloadVersion()
