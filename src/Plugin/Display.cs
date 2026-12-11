@@ -33,7 +33,6 @@ namespace StageTourEnhanced
             try
             {
                 if (__result) return;
-                if (DisconnectGuard.Waiting) { __result = true; return; }
                 if (!PauseOnFocusLoss.Value || Application.isFocused) return;
                 if (CoopNet.Room != null) return;
                 __result = true;
@@ -90,7 +89,7 @@ namespace StageTourEnhanced
             if (focused || !PauseOnFocusLoss.Value || CoopNet.Room != null) return;
             try
             {
-                var gm = UnityEngine.Object.FindObjectOfType<RebirthClient.Gameplay.GameplayManager>();
+                var gm = GameScene.Gameplay;
                 if (gm == null || !gm.isActiveAndEnabled || gm.Paused) return;
                 foreach (var pc in UnityEngine.Object.FindObjectsOfType<RebirthClient.Gameplay.Controllers.PlayerController>())
                 {

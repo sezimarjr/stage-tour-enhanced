@@ -8,4 +8,4 @@ mcs -nologo -target:winexe -platform:anycpu -optimize+ -nostdlib -noconfig -out:
   -r:mscorlib.dll -r:System.dll -r:System.Core.dll -r:System.Drawing.dll -r:System.Windows.Forms.dll \
   -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll \
   -resource:fonts/BebasNeue-Regular.ttf,BebasNeue-Regular.ttf -resource:fonts/Saira-Regular.ttf,Saira-Regular.ttf -resource:fonts/Saira-SemiBold.ttf,Saira-SemiBold.ttf \
-  Core.cs UI.cs
+  Core.cs UI.cs ../Charts/ConPackage.cs ../Charts/Dta.cs ../Charts/RbSong.cs ../Charts/XboxImage.cs

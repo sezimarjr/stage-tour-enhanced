@@ -126,6 +126,21 @@ namespace StageTourEnhanced.Launcher
             return null;
         }
 
+        /// True when the launcher runs under Wine (Linux / Steam Deck).
+        public static bool UnderWine
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Wine")) if (k != null) return true;
+                    using (var k = Registry.LocalMachine.OpenSubKey(@"Software\Wine")) if (k != null) return true;
+                }
+                catch { }
+                return Environment.GetEnvironmentVariable("WINEPREFIX") != null;
+            }
+        }
+
         bool SteamOwnsInstall()
         {
             try
@@ -133,6 +148,9 @@ namespace StageTourEnhanced.Launcher
                 var common = Directory.GetParent(Dir);
                 var steamapps = common != null ? common.Parent : null;
                 if (steamapps == null || !File.Exists(Path.Combine(steamapps.FullName, "appmanifest_" + AppId + ".acf"))) return false;
+                // Linux Steam doesn't write to Wine's registry, so there the install manifest is the check here.
+                // (The mod checks ownership with Steam itself when the game starts either way.)
+                if (UnderWine) return true;
                 var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\Apps\" + AppId);
                 return key != null;
             }
@@ -179,6 +197,8 @@ namespace StageTourEnhanced.Launcher
     sealed class SongInfo
     {
         public string Path, Name, Artist, Charter, Album, Genre, Year, Kind, Error;
+        /// Rock Band CON package songs: the cover's path inside the package, and how many songs the package holds.
+        public string ConArt; public int PackSongs;
         public long LengthMs;
         public string Length { get { return LengthMs > 0 ? TimeSpan.FromMilliseconds(LengthMs).ToString(@"m\:ss") : ""; } }
         public string SortKey { get { var n = (Name ?? "").TrimStart(); return n.StartsWith("the ", StringComparison.OrdinalIgnoreCase) ? n.Substring(4) : n; } }
@@ -194,7 +214,11 @@ namespace StageTourEnhanced.Launcher
                 try
                 {
                     byte[] bytes = null;
-                    if (Kind == ".sng") bytes = ReadSngFile(Path, new[] { "album.png", "album.jpg", "album.jpeg" });
+                    if (Kind == "CON")
+                    {
+                        if (ConArt != null) bytes = StageTourEnhanced.Charts.XboxImage.ToPng(StageTourEnhanced.Charts.ConPackage.Open(Path).Read(ConArt), true);
+                    }
+                    else if (Kind == ".sng") bytes = ReadSngFile(Path, new[] { "album.png", "album.jpg", "album.jpeg" });
                     else
                         foreach (var n in new[] { "album.png", "album.jpg", "album.jpeg" })
                         {
@@ -231,6 +255,50 @@ namespace StageTourEnhanced.Launcher
                 }
             }
             return null;
+        }
+
+        /// Every song in a Rock Band CON package (any that can't be read become one entry with an Error).
+        public static List<SongInfo> ReadCon(string path)
+        {
+            var list = new List<SongInfo>();
+            try
+            {
+                var pkg = StageTourEnhanced.Charts.ConPackage.Open(path);
+                var dta = pkg.Find("songs/songs.dta");
+                if (dta == null) throw new InvalidDataException("no songs/songs.dta in this package");
+                foreach (var rb in StageTourEnhanced.Charts.RbSong.ReadAll(pkg.Read(dta.Name)))
+                {
+                    if (!pkg.Has(rb.MidiPath)) continue;
+                    var s = new SongInfo { Path = path, Kind = "CON" };
+                    s.Name = StripTags(rb.Name); s.Artist = StripTags(rb.Artist); s.Charter = StripTags(rb.Charter);
+                    s.Album = rb.Album; s.Genre = rb.Genre; s.Year = rb.Year > 0 ? rb.Year.ToString() : "";
+                    s.LengthMs = rb.LengthMs;
+                    s.ConArt = pkg.Has(rb.ArtPath) ? rb.ArtPath : null;
+                    if (!pkg.Has(rb.MoggPath)) s.Error = "no audio in the package";
+                    else
+                    {
+                        var head = pkg.ReadStart(rb.MoggPath, 8);
+                        if (head.Length < 8 || BitConverter.ToInt32(head, 0) != 0x0A) s.Error = "encrypted audio (official DLC): can't be played";
+                    }
+                    list.Add(s);
+                }
+                if (list.Count == 0) throw new InvalidDataException("no playable songs in this package");
+            }
+            catch (Exception e) { list.Clear(); list.Add(new SongInfo { Path = path, Kind = "CON", Name = System.IO.Path.GetFileName(path), Error = e.Message }); }
+            foreach (var s in list) s.PackSongs = list.Count;
+            return list;
+        }
+
+        static readonly HashSet<string> NotCon = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".ogg", ".opus", ".mp3", ".wav", ".flac", ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".ini", ".mid", ".midi",
+            ".chart", ".txt", ".json", ".dta", ".mogg", ".mp4", ".webm", ".avi", ".mkv", ".zip", ".rar", ".7z", ".exe", ".dll",
+            ".db", ".bak", ".lnk", ".cfg", ".xml", ".pdf", ".md", ".html", ".url", ".milo_xbox", ".png_xbox", ".rba", ".pkg", ".sng",
+        };
+
+        public static bool IsCon(string file)
+        {
+            return !NotCon.Contains(System.IO.Path.GetExtension(file)) && StageTourEnhanced.Charts.ConPackage.LooksLikeCon(file);
         }
 
         public static SongInfo Read(string path)
@@ -326,7 +394,10 @@ namespace StageTourEnhanced.Launcher
                     try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
                     catch { continue; }
                     foreach (var f in files)
-                        if (f.EndsWith(".sng", StringComparison.OrdinalIgnoreCase) && seen.Add(f)) list.Add(Read(f));
+                    {
+                        if (f.EndsWith(".sng", StringComparison.OrdinalIgnoreCase)) { if (seen.Add(f)) list.Add(Read(f)); }
+                        else if (IsCon(f) && seen.Add(f)) list.AddRange(ReadCon(f));
+                    }
                     bool isSong = false;
                     foreach (var f in files)
                     {

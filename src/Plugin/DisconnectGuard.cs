@@ -11,10 +11,6 @@ namespace StageTourEnhanced
     internal static class DisconnectGuard
     {
         public static ConfigEntry<bool> Enabled;
-        public static bool Waiting { get; private set; }
-        private static float _since;
-        private static float _nextScan;
-        private static readonly List<ButtonControl> _buttons = new();
 
         public static void Init(ConfigFile config, Harmony harmony)
         {
@@ -47,45 +43,7 @@ namespace StageTourEnhanced
             }
         }
 
-        public static void Tick()
-        {
-            if (!Waiting) return;
-            if (Time.unscaledTime - _since < 1.5f) return;
-            try
-            {
-                if (Time.unscaledTime >= _nextScan)
-                {
-                    _nextScan = Time.unscaledTime + 1f;
-                    _buttons.Clear();
-                    for (int id = 0; id < 1024; id++)
-                    {
-                        InputDevice d = null;
-                        try { d = InputSystem.GetDeviceById(id); } catch { }
-                        if (d == null || (d.layout ?? "").Contains("Mouse")) continue;
-                        try
-                        {
-                            var all = d.allControls;
-                            var arr = all.m_Array;
-                            for (int i = 0; i < all.m_Length; i++)
-                            {
-                                var b = arr[all.m_StartIndex + i]?.TryCast<ButtonControl>();
-                                if (b != null && !b.synthetic) _buttons.Add(b);
-                            }
-                        }
-                        catch { }
-                    }
-                }
-                foreach (var b in _buttons)
-                {
-                    if (b.wasPressedThisFrame)
-                    {
-                        Waiting = false;
-                        Plugin.L.LogInfo("Controller input received: resuming.");
-                        return;
-                    }
-                }
-            }
-            catch { }
-        }
+        // The game's own pause menu handles resuming; nothing to do every frame.
+        public static void Tick() { }
     }
 }

@@ -149,6 +149,10 @@ namespace StageTourEnhanced
             foreach (var a in Keybinds.Guitar) b.Bind(a);
             b.Header("Drum Controls");
             foreach (var a in Keybinds.Drums) b.Bind(a);
+            b.Header("Arcade Controls (5-Lane)");
+            foreach (var a in Keybinds.Arcade5) b.Bind(a);
+            b.Header("Arcade Controls (4-Lane)");
+            foreach (var a in Keybinds.Arcade4) b.Bind(a);
             b.Header("Menu Controls");
             foreach (var a in Keybinds.Menu) b.Bind(a);
             b.Button("Reset All Controls To Default", () => { Keybinds.ResetAll(); b.RefreshBinds(); });
@@ -330,9 +334,9 @@ namespace StageTourEnhanced
                 TMP_Text label = null;
                 label = Button(a.Label, () =>
                 {
-                    if (Keybinds.Capturing || label == null) return;
+                    if (Keybinds.Capturing || label == null || UnityEngine.Time.unscaledTime < Keybinds.IgnoreRowClicksUntil) return;
                     label.text = Row(a.Label, a.Axis ? "Press a button or move the control... (Esc cancels)" : "Press a key or button... (Esc cancels)");
-                    Keybinds.BeginCapture(a, _ => { try { if (label != null) label.text = Row(a.Label, Keybinds.Describe(a)); } catch { } });
+                    Keybinds.BeginCapture(a, _ => RefreshBinds()); // every row: a rebind can take a control off another action
                 });
                 if (label != null)
                 {

@@ -30,6 +30,7 @@ namespace StageTourEnhanced
             if (changed != null) harmony.Patch(changed, postfix: new HarmonyMethod(typeof(BandSetup), nameof(PageChangedPostfix)));
         }
 
+        public static int LocalPlayerCount() => LocalPlayers();
         private static int LocalPlayers()
         {
             int n = 0;
@@ -45,13 +46,31 @@ namespace StageTourEnhanced
             try
             {
                 if (_passthrough || !TourSync.Enabled.Value) return true;
-                if (RebirthClient.Common.GlobalVariables.Social?.IsInRoom == true) return true;
-                if (LocalPlayers() < 2) return true;
+                var social = RebirthClient.Common.GlobalVariables.Social;
+                bool online = social?.IsInRoom == true;
+                if (online && social.IsHost != true) return true;
+                int others = 0;
+                if (online) { try { others = Math.Max(0, (social._usersInRoom?.Count ?? 1) - 1); } catch { } }
+                if (!online && LocalPlayers() < 2) return true;
+                if (online && others == 0 && LocalPlayers() < 2) return true;
 
                 var state = __instance._menuStateManager;
                 var pages = __instance._pageManager;
                 var config = state?._difficultySelect;
                 if (pages == null || config == null) return true;
+
+                if (online)
+                {
+                    // Put the whole party on the game's own ready screen (instrument, difficulty, ready),
+                    // the same one online Quickplay uses. Members get it through the room state.
+                    var gp = TourParameters(state);
+                    if (gp != null)
+                    {
+                        try { state.GameplayParameters = gp; } catch { }
+                        social.SetRoomStateToDifficultySelect(gp);
+                        CoopNet.Log("online tour: band setup, party sent to the ready screen");
+                    }
+                }
 
                 _type = type;
                 _menu = __instance;
@@ -61,6 +80,29 @@ namespace StageTourEnhanced
                 return false;
             }
             catch (Exception e) { Plugin.L.LogWarning("BandSetup enter: " + e); _active = false; return true; }
+        }
+
+        // Gameplay parameters for the ready screen: Tour mode, plus an official song so the room has one set
+        // (the room needs a song; the real Tour song is chosen later).
+        private static RebirthClient.Common.Loading.GameplayParameters TourParameters(RebirthClient.Menu.MenuStateManager state)
+        {
+            try
+            {
+                var list = RebirthClient.Common.GlobalVariables.Songs?._Cache_k__BackingField?._songList;
+                RebirthCommon.Song.SongEntry pick = null;
+                if (list != null)
+                    foreach (var e in list)
+                        if (e != null && !CustomSongs.IsCustom(e.Id)) { pick = e; break; }
+                if (pick == null) return null;
+                var gp = state.GameplayParameters;
+                if (gp == null) return null;
+                gp.Type = RebirthCommon.Info.GameplayType.Campaign;
+                gp.Mode = RebirthCommon.Info.GameplayMode.Standard;
+                gp.SpeedPercentage = 100;
+                gp.SongSelection = new RebirthClient.Common.Song.SongSelection(pick);
+                return gp;
+            }
+            catch (Exception e) { CoopNet.Log("online tour: couldn't build ready-screen parameters: " + e.Message); return null; }
         }
 
         private static bool StartPrefix(DifficultySelect __instance)
@@ -73,6 +115,14 @@ namespace StageTourEnhanced
                 _menu = null;
                 if (menu == null) return true;
                 menu._pageManager?.PopPage();
+                var social = RebirthClient.Common.GlobalVariables.Social;
+                if (social?.IsInRoom == true && social.IsHost)
+                {
+                    // Everyone's picked; park the party in the menu while the leader picks a song
+                    // (otherwise members keep getting the ready screen again).
+                    social.SetRoomStateToMenu();
+                    CoopNet.Log("online tour: band ready, party waiting in the menu for the first song");
+                }
                 _passthrough = true;
                 try { menu.EnterCampaign(_type); }
                 finally { _passthrough = false; }

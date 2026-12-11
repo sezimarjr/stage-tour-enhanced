@@ -13,7 +13,7 @@ namespace StageTourEnhanced
     {
         public const string GUID = "com.reuben.stagetourenhanced";
         public const string NAME = "Stage Tour Enhanced";
-        public const string VERSION = "0.6.3";
+        public const string VERSION = "0.7.0";
 
         internal static ManualLogSource L;
         internal static string DataDir;
@@ -29,6 +29,7 @@ namespace StageTourEnhanced
             Trace.Init();
             System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(typeof(Plugin).Assembly, Audio.OggOpus.Resolver);
             var harmony = new Harmony(GUID);
+            GameScene.Init(harmony);
             SentryBlock.Apply(harmony);
             SentryBlock.CloseIfRunning();
             ApiGuard.Apply(harmony);
@@ -41,8 +42,11 @@ namespace StageTourEnhanced
             DisconnectGuard.Init(Config, harmony);
             TourHud.Init(Config, harmony);
             TourSync.Init(Config);
+            Battle.Init(Config, harmony);
+            InstrumentFilter.Init(harmony);
             PartyTour.Init(harmony);
-            LocalCoopTour.Init(harmony); CoopDesires.Init(harmony); BandSetup.Init(harmony); TourSongFilter.Init(harmony);
+            LocalCoopTour.Init(harmony); CoopDesires.Init(harmony); BandSetup.Init(harmony); OnlineTour.Init(harmony); MemberTourUi.Init(harmony);
+            TourVote.Init(harmony); TourSongFilter.Init(harmony);
 
             ClassInjector.RegisterTypeInIl2Cpp<Watcher>();
             AddComponent<Watcher>();

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using BepInEx.Configuration;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
@@ -55,6 +56,27 @@ namespace StageTourEnhanced
             new() { Map = "FourLaneDrums", Action = "GreenCymbal", Label = "Green Cymbal" },
         };
 
+        // "Arcade" mode: the 4-lane and 5-lane track instruments played on a keyboard or controller.
+        public static readonly ActionInfo[] Arcade5 =
+        {
+            new() { Map = "FiveLaneGamepad", Action = "Lane1", Label = "Lane 1" },
+            new() { Map = "FiveLaneGamepad", Action = "Lane2", Label = "Lane 2" },
+            new() { Map = "FiveLaneGamepad", Action = "Lane3", Label = "Lane 3" },
+            new() { Map = "FiveLaneGamepad", Action = "Lane3Alt", Label = "Lane 3 (second key)" },
+            new() { Map = "FiveLaneGamepad", Action = "Lane4", Label = "Lane 4" },
+            new() { Map = "FiveLaneGamepad", Action = "Lane5", Label = "Lane 5" },
+            new() { Map = "FiveLaneGamepad", Action = "Power", Label = "Stage Power" },
+        };
+
+        public static readonly ActionInfo[] Arcade4 =
+        {
+            new() { Map = "FourLaneGamepad", Action = "Lane1", Label = "Lane 1" },
+            new() { Map = "FourLaneGamepad", Action = "Lane2", Label = "Lane 2" },
+            new() { Map = "FourLaneGamepad", Action = "Lane3", Label = "Lane 3" },
+            new() { Map = "FourLaneGamepad", Action = "Lane4", Label = "Lane 4" },
+            new() { Map = "FourLaneGamepad", Action = "Power", Label = "Stage Power" },
+        };
+
         public static readonly ActionInfo[] Menu =
         {
             new() { Map = "Menu", Action = "Green", Label = "Confirm" },
@@ -82,6 +104,9 @@ namespace StageTourEnhanced
         private static List<(InputControl c, ButtonControl b, float baseline)> _controls;
 
         public static bool Capturing => _capture != null;
+        /// A rebind done with a mouse click: the same click's release would press the row again
+        /// and start a new rebind, so the menu ignores clicks on rows until this time.
+        public static float IgnoreRowClicksUntil;
         public static bool Ready => _defaults != null;
 
         public static void Init(ConfigFile config, Harmony harmony)
@@ -91,6 +116,156 @@ namespace StageTourEnhanced
             var create = AccessTools.Method(typeof(RebirthClient.Common.Input.InputManager), "CreatePlayerActions");
             if (create == null) { Plugin.L.LogWarning("Keybinds: CreatePlayerActions not found"); return; }
             harmony.Patch(create, postfix: new HarmonyMethod(typeof(Keybinds), nameof(CreatePostfix)));
+            var keyRefresh = AccessTools.Method(typeof(KeyControl), "RefreshConfiguration");
+            if (keyRefresh != null) harmony.Patch(keyRefresh, postfix: new HarmonyMethod(typeof(Keybinds), nameof(KeyRefreshPostfix)));
+            var refresh = AccessTools.Method(typeof(RebirthClient.Common.Input.Glyphs.Sources.KeyboardGlyphSource), "RefreshGlyphs");
+            if (refresh != null) harmony.Patch(refresh, postfix: new HarmonyMethod(typeof(Keybinds), nameof(GlyphsPostfix)));
+        }
+
+        // Mouse buttons: actions only ever listen to the player's one device (the keyboard), so a mouse
+        // button is bound as a spare key (F20-F24) and pressing the button presses that key, with the
+        // mouse event's own timestamp.
+        private static readonly string[] MouseButtons = { "leftButton", "rightButton", "middleButton", "forwardButton", "backButton" };
+        private const int FirstSpareKey = 119; // UnityEngine.InputSystem.Key.F20
+        private static bool _hooked;
+        private static int _mouseDown; // bits for MouseButtons
+        private static Il2CppSystem.Action<UnityEngine.InputSystem.LowLevel.InputEventPtr, InputDevice> _onEvent;
+
+        /// The path an action really gets for a stored binding: mouse buttons become their spare keys.
+        private static string Resolve(string path)
+        {
+            if (path == null || !path.StartsWith("<Mouse>/", StringComparison.OrdinalIgnoreCase)) return path;
+            int i = Array.FindIndex(MouseButtons, m => m.Equals(path.Substring(8), StringComparison.OrdinalIgnoreCase));
+            return i < 0 ? "none" : "<Keyboard>/f" + (20 + i);
+        }
+
+        private static void HookMouse()
+        {
+            if (_hooked || !_overrides.Values.Any(p => p.StartsWith("<Mouse>", StringComparison.OrdinalIgnoreCase))) return;
+            try
+            {
+                _onEvent = DelegateSupport.ConvertDelegate<Il2CppSystem.Action<UnityEngine.InputSystem.LowLevel.InputEventPtr, InputDevice>>(
+                    new Action<UnityEngine.InputSystem.LowLevel.InputEventPtr, InputDevice>(OnInputEvent));
+                var unused = InputSystem.onEvent + _onEvent;
+                _hooked = true;
+                RenameSpareKeys();
+                RefreshGlyphSources();
+                Plugin.L.LogInfo("Keybinds: mouse buttons are live.");
+            }
+            catch (Exception e) { Plugin.L.LogWarning("Keybinds: mouse buttons unavailable: " + e.Message); }
+        }
+
+        private static unsafe void OnInputEvent(UnityEngine.InputSystem.LowLevel.InputEventPtr ev, InputDevice device)
+        {
+            try
+            {
+                var mouse = Mouse.current;
+                if (mouse == null || device == null || device.Pointer != mouse.Pointer) return;
+                var kb = Keyboard.current;
+                if (kb == null) return;
+                int down = 0;
+                for (int i = 0; i < MouseButtons.Length; i++)
+                {
+                    var b = mouse.TryGetChildControl(MouseButtons[i])?.TryCast<ButtonControl>();
+                    if (b == null) continue;
+                    float v;
+                    if (!b.ReadValueFromEvent(ev, out v)) { if ((_mouseDown & (1 << i)) != 0) down |= 1 << i; continue; }
+                    if (v >= 0.5f) down |= 1 << i;
+                }
+                if (down == _mouseDown) return;
+                _mouseDown = down;
+                var raw = (byte*)ev.data;
+                double internalTime = *(double*)(raw + 12);
+                // Send the spare-key bytes (F20..F24 sit in bytes 14 and 15 of the keyboard's key bits).
+                byte* e = stackalloc byte[32];
+                for (int byteIndex = 14; byteIndex <= 15; byteIndex++)
+                {
+                    byte value = 0;
+                    for (int i = 0; i < MouseButtons.Length; i++)
+                    {
+                        int key = FirstSpareKey + i;
+                        if (key / 8 == byteIndex && (down & (1 << i)) != 0) value |= (byte)(1 << (key % 8));
+                    }
+                    for (int k = 0; k < 32; k++) e[k] = 0;
+                    *(int*)e = 0x444C5441;                 // 'DLTA' delta state event
+                    *(ushort*)(e + 4) = 29;                // size
+                    *(ushort*)(e + 6) = (ushort)kb.deviceId;
+                    *(double*)(e + 12) = internalTime;
+                    *(int*)(e + 20) = 0x4B455953;          // 'KEYS' keyboard state
+                    *(uint*)(e + 24) = (uint)byteIndex;
+                    e[28] = value;
+                    UnityEngine.InputSystem.LowLevel.InputEventPtr ptr = (UnityEngine.InputSystem.LowLevel.InputEvent*)e;
+                    InputSystem.QueueEvent(ptr);
+                }
+            }
+            catch (Exception e) { if (!_mouseErr) { _mouseErr = true; Plugin.L.LogWarning("Keybinds: mouse button failed: " + e.Message); } }
+        }
+
+        private static bool _mouseErr;
+
+        // The game's own button prompts would call the spare keys "F20", cut to "F2": show the mouse button instead.
+        // The highway's lane buttons show key pictures, so these must be names the game has pictures for.
+        private static readonly string[] MouseGlyphs = { "L", "R", "M", "F", "B" };
+        private static bool _glyphsLogged, _refreshing;
+        private static readonly List<RebirthClient.Common.Input.Glyphs.Sources.KeyboardGlyphSource> _glyphSources = new();
+
+        /// Has the game rebuild its key pictures, so the renamed spare keys pick up the L / R pictures.
+        /// (Writing pictures into the game's list from here doesn't work: the entries come out empty.)
+        private static void RefreshGlyphSources()
+        {
+            if (_refreshing) return;
+            _refreshing = true;
+            try
+            {
+                _glyphSources.RemoveAll(g => g == null || g.WasCollected);
+                foreach (var g in _glyphSources) g.RefreshGlyphs();
+            }
+            catch (Exception e) { Plugin.L.LogWarning("Keybinds: refreshing button prompts: " + e.Message); }
+            finally { _refreshing = false; }
+        }
+
+        /// Keys take their names from Windows ("F20") whenever the keyboard refreshes: rename the spare keys
+        /// after it, so every button prompt in the game (like the lane labels on the highway) says LM / RM.
+        private static void KeyRefreshPostfix(KeyControl __instance) { if (_hooked) RenameSpareKey(__instance); }
+
+        private static void RenameSpareKey(InputControl c)
+        {
+            try
+            {
+                var n = c?.name;
+                if (n == null || n.Length != 3 || n[0] != 'f' || n[1] != '2' || n[2] < '0' || n[2] > '4') return;
+                var g = MouseGlyphs[n[2] - '0'];
+                c.m_DisplayName = g; c.m_DisplayNameFromLayout = g; c.m_ShortDisplayName = g; c.m_ShortDisplayNameFromLayout = g;
+            }
+            catch { }
+        }
+
+        private static void RenameSpareKeys()
+        {
+            var kb = Keyboard.current;
+            if (kb == null) return;
+            for (int i = 0; i < MouseButtons.Length; i++) RenameSpareKey(kb.TryGetChildControl("f" + (20 + i)));
+        }
+
+        private static void GlyphsPostfix(RebirthClient.Common.Input.Glyphs.Sources.KeyboardGlyphSource __instance)
+        {
+            try
+            {
+                var dict = __instance?._resolvedGlyphs;
+                var pics = __instance?._glyphsByDisplayName;
+                if (dict == null) return;
+                var keys = new List<string>();
+                foreach (var kv in dict) keys.Add(kv.Key);
+                if (!_glyphsLogged && pics != null)
+                {
+                    _glyphsLogged = true;
+                    var names = new List<string>();
+                    foreach (var kv in pics) names.Add(kv.Key);
+                    Plugin.L.LogInfo($"Keybinds: key pictures: {string.Join(" ", names)}; prompts like: {string.Join(" ", keys.Take(6))}");
+                }
+                if (!_glyphSources.Any(g => g.Pointer == __instance.Pointer)) _glyphSources.Add(__instance);
+            }
+            catch (Exception e) { Plugin.L.LogWarning("Keybinds: mouse button prompts: " + e.Message); }
         }
 
         private static void CreatePostfix(RebirthClient.Common.Input.Actions.PlayerActions __result)
@@ -111,6 +286,7 @@ namespace StageTourEnhanced
                 else LoadOverrides(false);
                 _live.RemoveAll(a => a == null || a.WasCollected);
                 _live.Add(asset);
+                HookMouse();
                 int applied = ApplyAll(asset);
                 if (applied > 0) Plugin.L.LogInfo($"Keybinds: {applied} custom binding(s) applied.");
             }
@@ -139,18 +315,35 @@ namespace StageTourEnhanced
             int n = 0;
             foreach (var b in _defaults)
             {
-                string path = b.Current;
-                if (!TiltEnabled.Value && b.Map == "FiveFretGuitar" && b.Action == "Tilt") path = "none";
+                string path = Effective(b);
                 if (path == b.Path) continue;
                 if (Apply(asset, b, path)) n++;
             }
             return n;
         }
 
+        /// The path a binding really gets. The same key twice on one action (a rebind landing on the
+        /// action's own second key) can leave the action stuck held when the key is spammed, so any
+        /// repeat after the first is switched off.
+        private static string Effective(Binding b)
+        {
+            string path = b.Current;
+            if (!TiltEnabled.Value && b.Map == "FiveFretGuitar" && b.Action == "Tilt") return "none";
+            if (path == "none") return path;
+            foreach (var o in _defaults)
+            {
+                if (ReferenceEquals(o, b)) break; // only earlier bindings count
+                if (o.Map == b.Map && o.Action == b.Action && o.Groups == b.Groups
+                    && string.Equals(o.Current, path, StringComparison.OrdinalIgnoreCase)) return "none";
+            }
+            return path;
+        }
+
         private static bool Apply(InputActionAsset asset, Binding b, string path)
         {
             var action = asset.FindAction(b.Map + "/" + b.Action, false);
             if (action == null) return false;
+            path = Resolve(path);
             InputActionRebindingExtensions.ApplyBindingOverride(action, b.Index, path == "none" ? "" : path);
             return true;
         }
@@ -158,12 +351,13 @@ namespace StageTourEnhanced
         private static void ReapplyLive(IEnumerable<Binding> changed)
         {
             _live.RemoveAll(a => a == null || a.WasCollected);
+            // Every binding of each changed action: switching off a repeated key depends on its siblings.
+            var actions = new HashSet<string>(changed.Select(b => b.Map + "/" + b.Action));
+            var all = _defaults.Where(b => actions.Contains(b.Map + "/" + b.Action)).ToList();
             foreach (var a in _live)
-                foreach (var b in changed)
+                foreach (var b in all)
                 {
-                    string path = b.Current;
-                    if (!TiltEnabled.Value && b.Map == "FiveFretGuitar" && b.Action == "Tilt") path = "none";
-                    try { Apply(a, b, path); } catch (Exception e) { Plugin.L.LogWarning($"Keybinds: apply failed: {e.Message}"); }
+                    try { Apply(a, b, Effective(b)); } catch (Exception e) { Plugin.L.LogWarning($"Keybinds: apply failed: {e.Message}"); }
                 }
         }
 
@@ -184,7 +378,7 @@ namespace StageTourEnhanced
             var key = all.FirstOrDefault(b => b.Prefix == "<Keyboard>" && b.Groups.Contains("Default"))
                       ?? all.FirstOrDefault(b => b.Prefix == "<Keyboard>");
             var parts = new List<string>();
-            if (key != null) parts.Add("Key " + Label(key.Current));
+            if (key != null) parts.Add((key.Current.StartsWith("<Mouse>") ? "Mouse " : "Key ") + Label(key.Current));
             foreach (var g in all.Where(b => b.Prefix != "<Keyboard>" && _overrides.ContainsKey(b.Id)).GroupBy(b => b.Prefix))
             {
                 var cur = g.First().Current;
@@ -286,7 +480,8 @@ namespace StageTourEnhanced
                 try { d = InputSystem.GetDeviceById(id); } catch { }
                 if (d == null) continue;
                 var layout = d.layout ?? "";
-                if (layout.Contains("Mouse") || layout.Contains("Pen") || layout.Contains("Touch")) continue;
+                if (layout.Contains("Pen") || layout.Contains("Touch")) continue;
+                bool mouse = layout.Contains("Mouse");
                 try
                 {
                     var all = d.allControls;
@@ -297,7 +492,9 @@ namespace StageTourEnhanced
                         var c = arr[start + i];
                         if (c == null || c.synthetic || c.noisy) continue;
                         if (c.name == "anyKey") continue;
+                        if (!mouse && c.name.Length == 3 && c.name[0] == 'f' && c.name[1] == '2' && c.name[2] >= '0' && c.name[2] <= '4') continue; // spare keys the mouse presses
                         var b = c.TryCast<ButtonControl>();
+                        if (mouse && (b == null || !c.name.EndsWith("Button"))) continue; // mouse buttons only, not movement or scroll
                         float mag = 0;
                         try { mag = c.EvaluateMagnitude(); } catch { }
                         list.Add((c, b, mag));
@@ -344,6 +541,7 @@ namespace StageTourEnhanced
                     if (!hit) continue;
                     if (c.device?.layout != null && c.device.layout.Contains("Keyboard") && c.name == "escape") { EndCapture(null); return; }
                     var a = _capture;
+                    if ((c.device?.layout ?? "").Contains("Mouse")) IgnoreRowClicksUntil = Time.unscaledTime + 1f;
                     string label = Bind(a, c);
                     EndCapture(label);
                     return;
@@ -361,17 +559,24 @@ namespace StageTourEnhanced
             var mine = BindingsOf(a).ToList();
             string devicePath = c.device.path ?? "";
             string rel = c.path.StartsWith(devicePath) ? c.path.Substring(devicePath.Length) : "/" + c.name;
-            string chosen = null;
-            foreach (var prefix in mine.Select(b => b.Prefix).Where(p => p.Length > 0).Distinct())
+            string chosen = null, pathPrefix = null;
+            bool isMouse = (c.device.layout ?? "").Contains("Mouse");
+            if (isMouse)
             {
-                try { if (InputControlPath.Matches(prefix + rel, c)) { chosen = prefix; break; } } catch { }
+                // Actions have no mouse bindings of their own: a mouse button takes the keyboard key's place.
+                if (mine.Any(b => b.Prefix == "<Keyboard>")) { chosen = "<Keyboard>"; pathPrefix = "<Mouse>"; rel = "/" + c.name; }
             }
+            else
+                foreach (var prefix in mine.Select(b => b.Prefix).Where(p => p.Length > 0).Distinct())
+                {
+                    try { if (InputControlPath.Matches(prefix + rel, c)) { chosen = prefix; break; } } catch { }
+                }
             if (chosen == null)
             {
                 Plugin.L.LogWarning($"Keybinds: {c.path} ({c.device.layout}) is not a device type this action supports.");
                 return null;
             }
-            string path = chosen + rel;
+            string path = (pathPrefix ?? chosen) + rel;
             var changed = new List<Binding>();
             foreach (var g in mine.Where(b => b.Prefix == chosen).GroupBy(b => b.Groups))
             {
@@ -382,8 +587,19 @@ namespace StageTourEnhanced
                     else if (chosen == "<MidiDevice>") { SetOverride(b, "none"); changed.Add(b); }
                 }
             }
+            // A control does one thing per instrument: take it off any other action that had it
+            // (e.g. a drum pad rebound to the button another pad used still played that other pad).
+            var taken = new List<string>();
+            foreach (var other in _defaults.Where(b => b.Map == a.Map && b.Action != a.Action && b.Prefix == chosen))
+            {
+                if (!string.Equals(other.Current, path, StringComparison.OrdinalIgnoreCase)) continue;
+                SetOverride(other, "none"); changed.Add(other);
+                if (!taken.Contains(other.Action)) taken.Add(other.Action);
+            }
+            if (taken.Count > 0) Plugin.L.LogInfo($"Keybinds: {path} removed from {string.Join(", ", taken)}");
             ReapplyLive(changed);
             Save();
+            if (isMouse) HookMouse();
             Plugin.L.LogInfo($"Keybinds: {a.Map}/{a.Action} = {path}");
             LogControls(a);
             return path;

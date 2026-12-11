@@ -31,7 +31,22 @@ namespace StageTourEnhanced
             _ => null,
         };
 
+        /// Parts the band plays: our own players, plus (online) every other player's band.
         private static List<string> NeededParts()
+        {
+            var parts = LocalParts();
+            try
+            {
+                if (RebirthClient.Common.GlobalVariables.Social?.IsInRoom == true)
+                    foreach (var list in TourVote.PeerParts.Values)
+                        foreach (var k in list) if (!parts.Contains(k)) parts.Add(k);
+            }
+            catch { }
+            parts.Sort(StringComparer.Ordinal);
+            return parts;
+        }
+
+        public static List<string> LocalParts()
         {
             var parts = new List<string>();
             var arr = RebirthClient.Common.GlobalVariables.Players?._players;
@@ -47,13 +62,33 @@ namespace StageTourEnhanced
             return parts;
         }
 
+        // Online: a custom song can only be played if every other player in the party has it too.
+        private static HashSet<string> SharedCustomSongs(out bool online)
+        {
+            online = false;
+            try
+            {
+                var social = RebirthClient.Common.GlobalVariables.Social;
+                if (social?.IsInRoom != true) return null;
+                int others = Math.Max(0, (social._usersInRoom?.Count ?? 1) - 1);
+                if (others == 0) return null;
+                online = true;
+                var shared = new HashSet<string>(CustomSongs.ById.Keys);
+                if (CoopNet.PeerSongs.Count < others) return new HashSet<string>(); // someone's song list is unknown
+                foreach (var set in CoopNet.PeerSongs.Values) shared.IntersectWith(set);
+                return shared;
+            }
+            catch { return null; }
+        }
+
         private static void Postfix(Il2CppObjectBase __result)
         {
             try
             {
                 if (__result == null || !TourSync.Enabled.Value) return;
                 var parts = NeededParts();
-                if (parts.Count == 0) return;
+                var shared = SharedCustomSongs(out bool online);
+                if (parts.Count == 0 && !online) return;
 
                 var list = __result;
                 byte* lp = (byte*)list.Pointer;
@@ -70,7 +105,9 @@ namespace StageTourEnhanced
                     var sp = *(IntPtr*)(data + i * elem);
                     if (sp == IntPtr.Zero) { keepable++; continue; }
                     var sid = new RebirthCommon.Song.SongEntry(sp).Id;
-                    if (!CustomSongs.ById.TryGetValue(sid ?? "", out var en) || parts.All(k => en.Difficulty?[k] != null)) keepable++;
+                    if (!CustomSongs.ById.TryGetValue(sid ?? "", out var en)) { keepable++; continue; }
+                    if (online && (shared == null || !shared.Contains(sid))) continue;
+                    if (parts.All(k => en.Difficulty?[k] != null)) keepable++;
                 }
                 if (keepable < 6) { Plugin.L.LogWarning($"Co-op Tour: only {keepable} songs have every part the band plays; not filtering."); return; }
 
@@ -87,7 +124,8 @@ namespace StageTourEnhanced
                         if (CustomSongs.ById.TryGetValue(id ?? "", out var entry))
                         {
                             var missing = parts.Where(k => entry.Difficulty?[k] == null).ToList();
-                            if (missing.Count > 0) { keep = false; dropped.Add($"{entry.Song.Ini.Name} (no {string.Join("/", missing)})"); }
+                            if (online && (shared == null || !shared.Contains(id))) { keep = false; dropped.Add($"{entry.Song.Ini.Name} (not on everyone's PC)"); }
+                            else if (missing.Count > 0) { keep = false; dropped.Add($"{entry.Song.Ini.Name} (no {string.Join("/", missing)})"); }
                         }
                     }
                     if (!keep) continue;

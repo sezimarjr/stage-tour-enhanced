@@ -5,6 +5,7 @@ using System.Reflection;
 using Il2CppInterop.Runtime.InteropTypes;
 using RebirthCommon.Parsing;
 using RebirthCommon.Parsing.Drums;
+using RebirthCommon.Parsing.GamePad;
 using RebirthCommon.Parsing.Guitar;
 using StageTourEnhanced.Charts;
 
@@ -25,6 +26,20 @@ namespace StageTourEnhanced
             if (pc.Frets.TryGetValue(Part.Rhythm, out var rhythm)) BuildFrets(chart.FiveFretRhythm, rhythm);
             else if (pc.Frets.TryGetValue(Part.Bass, out var bass)) BuildFrets(chart.FiveFretRhythm, bass);
             if (pc.Drums != null) BuildDrums(chart.FourLaneDrums, pc.Drums);
+            try
+            {
+                if (pc.FourPad != null)
+                {
+                    if (chart.FourLanePad == null) chart._FourLanePad_k__BackingField = GamePadTrack.CreateFourLane();
+                    BuildPad(chart.FourLanePad, pc.FourPad);
+                }
+                if (pc.FivePad != null)
+                {
+                    if (chart.FiveLanePad == null) chart._FiveLanePad_k__BackingField = GamePadTrack.CreateFiveLane();
+                    BuildPad(chart.FiveLanePad, pc.FivePad);
+                }
+            }
+            catch (Exception e) { Plugin.L.LogWarning("gamepad chart: " + e.Message); }
             try { if (pc.Vocals != null && pc.Vocals.HasPitchedLead) VocalWriter.Write(chart, pc.Vocals); }
             catch (Exception e) { Plugin.L.LogWarning("vocals: " + e.Message); }
 
@@ -191,6 +206,59 @@ namespace StageTourEnhanced
                         for (int b = 0; b < _susSize; b++) se[b] = 0;
                         se[_oSMask] = s.Mask;
                         se[_oSCount] = (byte)BitOperations.PopCount(s.Mask);
+                        si++;
+                    }
+                }
+            }
+            AddRanges(track.Powers, part.StarPower);
+            AddRanges(track.Solos, part.Solos);
+        }
+
+        private static int _padSize, _padSusSize, _pMask, _pCount, _pSusCount, _pSusIndex, _pSMask;
+
+        private static void BuildPad(GamePadTrack track, FretPartOut part)
+        {
+            if (_padSize == 0)
+            {
+                _padSize = Il2CppLayout.ValueSize<PadNote>();
+                _padSusSize = Il2CppLayout.ValueSize<PadSustain>();
+                _pMask = Il2CppLayout.ValueFieldOffset<PadNote>("LaneMask");
+                _pCount = Il2CppLayout.ValueFieldOffset<PadNote>("LaneCount");
+                _pSusCount = Il2CppLayout.ValueFieldOffset<PadNote>("SustainCount");
+                _pSusIndex = Il2CppLayout.ValueFieldOffset<PadNote>("SustainIndex");
+                _pSMask = Il2CppLayout.ValueFieldOffset<PadSustain>("LaneMask");
+                Plugin.L.LogInfo($"PadNote layout: size {_padSize} mask@{_pMask} count@{_pCount} susCount@{_pSusCount} susIndex@{_pSusIndex}; PadSustain size {_padSusSize} mask@{_pSMask}");
+            }
+            var diffs = new[] { track.Easy, track.Medium, track.Hard, track.Expert };
+            for (int d = 0; d < 4; d++)
+            {
+                var notesOut = part.Diffs[d];
+                var diff = diffs[d];
+                if (diff == null || notesOut.Count == 0) continue;
+                int susTotal = 0;
+                foreach (var n in notesOut) susTotal += n.Sustains.Count;
+                var notes = diff.Notes; var sus = diff.Sustains;
+                notes.Resize(notesOut.Count);
+                sus.Resize(susTotal);
+                long* nTicks = Raw.TimedTicks(notes); long* nMicros = Raw.TimedMicros(notes); byte* nEl = (byte*)Raw.TimedElements(notes);
+                long* sTicks = Raw.TimedTicks(sus); long* sMicros = Raw.TimedMicros(sus); byte* sEl = (byte*)Raw.TimedElements(sus);
+                int si = 0;
+                for (int i = 0; i < notesOut.Count; i++)
+                {
+                    var n = notesOut[i];
+                    nTicks[i] = n.Tick; nMicros[i] = n.Micros;
+                    var e = nEl + i * _padSize;
+                    for (int b = 0; b < _padSize; b++) e[b] = 0;
+                    *(int*)(e + _pMask) = n.Mask;
+                    e[_pCount] = (byte)BitOperations.PopCount(n.Mask);
+                    e[_pSusCount] = (byte)n.Sustains.Count;
+                    *(int*)(e + _pSusIndex) = si; // like the game's own loader: the running index, even with no sustains
+                    foreach (var s in n.Sustains)
+                    {
+                        sTicks[si] = s.EndTick; sMicros[si] = s.EndMicros;
+                        var se = sEl + si * _padSusSize;
+                        for (int b = 0; b < _padSusSize; b++) se[b] = 0;
+                        *(int*)(se + _pSMask) = s.Mask;
                         si++;
                     }
                 }

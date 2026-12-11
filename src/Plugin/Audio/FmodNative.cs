@@ -47,6 +47,7 @@ namespace StageTourEnhanced.Audio
         [DllImport(Lib, EntryPoint = "FMOD5_Sound_GetDefaults")] public static extern int FMOD_Sound_GetDefaults(IntPtr sound, out float frequency, out int priority);
         [DllImport(Lib, EntryPoint = "FMOD5_Sound_GetLength")] public static extern int FMOD_Sound_GetLength(IntPtr sound, out uint length, uint lengthtype);
         [DllImport(Lib, EntryPoint = "FMOD5_Sound_Lock")] public static extern int FMOD_Sound_Lock(IntPtr sound, uint offset, uint length, out IntPtr ptr1, out IntPtr ptr2, out uint len1, out uint len2);
+        [DllImport(Lib, EntryPoint = "FMOD5_Sound_ReadData")] public static extern int FMOD_Sound_ReadData(IntPtr sound, void* buffer, uint length, out uint read);
         [DllImport(Lib, EntryPoint = "FMOD5_Sound_Unlock")] public static extern int FMOD_Sound_Unlock(IntPtr sound, IntPtr ptr1, IntPtr ptr2, uint len1, uint len2);
 
         [DllImport(Lib)] public static extern int FMOD_Studio_System_GetEvent(IntPtr system, byte* path, out IntPtr description);

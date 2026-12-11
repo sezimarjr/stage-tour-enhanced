@@ -694,7 +694,7 @@ namespace StageTourEnhanced.Launcher
                 if (s.Genre != "") _songInfo.Rows.Add(Kv("Genre", s.Genre, Theme.Text));
                 if (s.Length != "") _songInfo.Rows.Add(Kv("Length", s.Length, Theme.Text));
                 if (s.Charter != "") _songInfo.Rows.Add(Kv("Charter", s.Charter, Theme.Text));
-                _songInfo.Rows.Add(Kv("File", Path.GetFileName(s.Path) + (s.Kind == "folder" ? "  (folder)" : ""), Theme.Dim));
+                _songInfo.Rows.Add(Kv("File", Path.GetFileName(s.Path) + (s.Kind == "folder" ? "  (folder)" : s.Kind == "CON" ? "  (Rock Band package)" : ""), Theme.Dim));
                 if (s.Error != null) _songInfo.Rows.Add(Kv("Problem", s.Error, Theme.Bad));
             }
             _songArt.Invalidate(); _songInfo.Invalidate();
@@ -794,7 +794,8 @@ namespace StageTourEnhanced.Launcher
                 Directory.CreateDirectory(_game.SongsDir);
                 if (File.Exists(_game.DoorstopIni)) _game.ModdedEnabled = true;
                 _game.RecordBuild();
-                MessageBox.Show(this, "Installed. Add songs in Songs, then Play.\r\nThe first modded launch takes a minute or two while the mod loader sets itself up.", Text);
+                MessageBox.Show(this, "Installed. Add songs in Songs, then Play.\r\nThe first modded launch takes a minute or two while the mod loader sets itself up." +
+                    (GameInstall.UnderWine ? "\r\n\r\nOn Linux / Steam Deck: in Steam, right-click Stage Tour > Properties and set Launch Options to:\r\nWINEDLLOVERRIDES=\"winhttp=n,b\" %command%\r\n(Proton ignores the mod loader without it.)" : ""), Text);
             }
             catch (Exception e) { WriteError(e); }
             finally { Cursor = Cursors.Default; }
@@ -893,7 +894,10 @@ namespace StageTourEnhanced.Launcher
         {
             var s = _songs.Selected;
             if (s == null) return;
-            if (MessageBox.Show(this, "Move \"" + s.Name + "\" to the Recycle Bin?", Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            var ask = s.PackSongs > 1
+                ? "\"" + s.Name + "\" is in a Rock Band package with " + s.PackSongs + " songs. Move the whole package (" + Path.GetFileName(s.Path) + ") to the Recycle Bin?"
+                : "Move \"" + s.Name + "\" to the Recycle Bin?";
+            if (MessageBox.Show(this, ask, Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             Shell.Recycle(s.Path);
             ReloadSongs();
         }

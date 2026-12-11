@@ -9,11 +9,14 @@ namespace StageTourEnhanced
     {
         public static void Init(Harmony harmony)
         {
-            // The Tour result is trimmed to one player (Tour only accepts one), but the game's achievement
-            // step then looks up every player in the band and runs off the end of the list, which aborted
-            // the end of the song (stuck on the highway). Skip achievements for that song instead.
+            // The band's results keep every player (the results screen, achievements and the rest of the
+            // game expect that); only the Tour's own bookkeeping sees just the best player.
+            var finish = AccessTools.Method(typeof(RebirthClient.Common.Campaign.Tour), "FinishSong");
+            if (finish != null) harmony.Patch(finish, prefix: new HarmonyMethod(typeof(LocalCoopTour), nameof(FinishPrefix)),
+                finalizer: new HarmonyMethod(typeof(LocalCoopTour), nameof(FinishFinalizer)));
             var ach = AccessTools.Method(typeof(RebirthClient.Common.Achievements.AchievementManager), "ApplyResultStats");
-            if (ach != null) harmony.Patch(ach, finalizer: new HarmonyMethod(typeof(LocalCoopTour), nameof(AchievementFinalizer)));
+            if (ach != null) harmony.Patch(ach, prefix: new HarmonyMethod(typeof(LocalCoopTour), nameof(AchievementPrefix)),
+                finalizer: new HarmonyMethod(typeof(LocalCoopTour), nameof(AchievementFinalizer)));
 
             var gm = typeof(RebirthClient.Gameplay.GameplayManager);
             var check = AccessTools.Method(gm, "CheckBandFailed");
@@ -25,6 +28,8 @@ namespace StageTourEnhanced
 
         private static int _frame;
         private static readonly System.Collections.Generic.HashSet<IntPtr> _fixedHuds = new();
+        private static IntPtr _doneFor;
+        private static int _passesAfter;
 
         // The vocal lane decides "singers only (bottom of screen)" vs "with instrumentalists (top)"
         // from the player count while the song is loading, which we report as 1 so Tour lets the band in.
@@ -34,8 +39,9 @@ namespace StageTourEnhanced
             if (++_frame % 30 != 0 || !TourSync.Enabled.Value) return;
             try
             {
-                var gm = UnityEngine.Object.FindObjectOfType<RebirthClient.Gameplay.GameplayManager>();
-                if (gm == null) { _fixedHuds.Clear(); return; }
+                var gm = GameScene.Gameplay;
+                if (gm == null) { _fixedHuds.Clear(); _doneFor = IntPtr.Zero; _passesAfter = 0; return; }
+                if (gm.Pointer == _doneFor) return; // already placed for this song
                 if (!InTour(gm) || gm._controllers == null || gm._controllers.Count < 2) return;
                 foreach (var hud in UnityEngine.Object.FindObjectsOfType<RebirthClient.Gameplay.HUD.VocalsHud>())
                 {
@@ -44,9 +50,55 @@ namespace StageTourEnhanced
                     _fixedHuds.Add(hud.Pointer);
                     Plugin.L.LogInfo("Co-op Tour: moved the vocal lane for a band layout.");
                 }
+                // Huds appear a moment after loading; stop looking a few seconds after the first one is placed.
+                if (_fixedHuds.Count > 0 && ++_passesAfter > 10) _doneFor = gm.Pointer;
             }
             catch (Exception e) { Plugin.L.LogWarning("LocalCoopTour vocal layout: " + e.Message); _frame = 1; }
         }
+
+        private static ResultStats _trimmed;
+        private static Il2CppReferenceArray<PlayerResultStats> _fullPlayers;
+
+        private static void FinishPrefix(RebirthClient.Common.Campaign.TourSongResult songResults)
+        {
+            _trimmed = null;
+            try
+            {
+                if (!TourSync.Enabled.Value) return;
+                var stats = songResults?._Stats_k__BackingField;
+                var players = stats?._Players_k__BackingField;
+                if (players == null || players.Length <= 1) return;
+                PlayerResultStats best = null;
+                foreach (var p in players)
+                    if (p != null && (best == null || p._Stars_k__BackingField > best._Stars_k__BackingField ||
+                        (p._Stars_k__BackingField == best._Stars_k__BackingField && p._Score_k__BackingField > best._Score_k__BackingField)))
+                        best = p;
+                if (best == null) return;
+                var one = new Il2CppReferenceArray<PlayerResultStats>(1);
+                one[0] = best;
+                CoopNet.Log($"song end: Tour takes {best._Name_k__BackingField}'s result ({best._Stars_k__BackingField:0.0} stars, failed={stats._Failed_k__BackingField})");
+                _fullPlayers = players;
+                _trimmed = stats;
+                stats._Players_k__BackingField = one;
+            }
+            catch (Exception e) { Plugin.L.LogWarning("LocalCoopTour finish: " + e.Message); }
+        }
+
+        private static Exception FinishFinalizer(Exception __exception)
+        {
+            CoopNet.Log("song end: Tour bookkeeping done" + (__exception == null ? "" : " with an error: " + __exception.Message));
+            try
+            {
+                if (_trimmed != null && _fullPlayers != null) _trimmed._Players_k__BackingField = _fullPlayers;
+            }
+            catch { }
+            _trimmed = null;
+            _fullPlayers = null;
+            return __exception;
+        }
+
+        // Achievements look up every player in the band; skip them while the Tour has its one-player view.
+        private static bool AchievementPrefix() => _trimmed == null;
 
         private static Exception AchievementFinalizer(Exception __exception)
         {
@@ -58,7 +110,7 @@ namespace StageTourEnhanced
 
         private static bool InTour(RebirthClient.Gameplay.GameplayManager gm = null)
         {
-            gm ??= UnityEngine.Object.FindObjectOfType<RebirthClient.Gameplay.GameplayManager>();
+            gm ??= GameScene.Gameplay;
             return gm != null && gm.GameplayType == RebirthCommon.Info.GameplayType.Campaign;
         }
 
@@ -85,22 +137,10 @@ namespace StageTourEnhanced
             try
             {
                 if (!TourSync.Enabled.Value || !InTour()) return;
-                var stats = __result;
-                var players = stats?._Players_k__BackingField;
+                var players = __result?._Players_k__BackingField;
                 if (players == null || players.Length <= 1) return;
-                PlayerResultStats best = null;
-                foreach (var p in players)
-                {
-                    if (p == null) continue;
-                    if (best == null || p._Stars_k__BackingField > best._Stars_k__BackingField ||
-                        (p._Stars_k__BackingField == best._Stars_k__BackingField && p._Score_k__BackingField > best._Score_k__BackingField))
-                        best = p;
-                }
-                if (best == null) return;
-                var one = new Il2CppReferenceArray<PlayerResultStats>(1);
-                one[0] = best;
-                stats._Players_k__BackingField = one;
-                Plugin.L.LogInfo($"Co-op Tour: {players.Length} players finished, using the best result ({best._Name_k__BackingField}, {best._Stars_k__BackingField:0.0} stars) for the Tour.");
+                Plugin.L.LogInfo($"Co-op Tour: {players.Length} players finished; the Tour uses the best result.");
+                CoopNet.Log($"song end: {players.Length} results made (band failed={__result._Failed_k__BackingField})");
             }
             catch (Exception e) { Plugin.L.LogWarning("LocalCoopTour result: " + e.Message); }
         }

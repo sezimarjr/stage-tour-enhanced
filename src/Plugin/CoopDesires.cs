@@ -77,19 +77,33 @@ namespace StageTourEnhanced
 
         private static TourContainer Container() => RebirthClient.Common.GlobalVariables.Campaign?._tourContainer;
 
-        private static void InitPrefix(PlayerController __instance, GameplayManager manager)
+        private static void InitPrefix(PlayerController __instance, GameplayManager manager, RebirthClient.Common.Players.Player player)
         {
             _pending = null;
             try
             {
                 if (!TourSync.Enabled.Value || manager == null || manager.Pointer != _manager) return;
                 if (!manager.IsCampaignMode) return;
-                int slot = _initCount++;
-                if (slot == 0) return; // the first player plays the Tour's own goals
-
                 var container = Container();
                 var real = container?._Tour_k__BackingField;
                 if (real == null) return;
+
+                // Online, other players' highways are shown here too. Their goals are tracked on their own
+                // PC, so give their highway none (otherwise it took the Tour's goals, which then never moved).
+                if (player != null && player.TryCast<RebirthClient.Common.Players.LocalPlayer>() == null)
+                {
+                    var empty = CloneTour(real);
+                    empty._CrowdDesires_k__BackingField = new Il2CppSystem.Collections.Generic.List<CrowdDesire>();
+                    empty._rngIndicesPersistent = CopyDict(real._rngIndicesPersistent);
+                    empty._rngIndicesPerVenue = CopyDict(real._rngIndicesPerVenue);
+                    empty._rngIndicesPerSong = CopyDict(real._rngIndicesPerSong);
+                    _realTour = real;
+                    container._Tour_k__BackingField = empty;
+                    return;
+                }
+
+                int slot = _initCount++;
+                if (slot == 0) return; // the first player here plays the Tour's own goals
 
                 var clone = CloneTour(real);
                 clone._CrowdDesires_k__BackingField = new Il2CppSystem.Collections.Generic.List<CrowdDesire>();
@@ -135,8 +149,17 @@ namespace StageTourEnhanced
             return __exception;
         }
 
+        private static Il2CppSystem.Collections.Generic.List<CrowdDesire> _hiddenDesires;
+        private static Tour _hiddenFrom;
+
         private static void Restore()
         {
+            if (_hiddenFrom != null)
+            {
+                try { _hiddenFrom._CrowdDesires_k__BackingField = _hiddenDesires; } catch { }
+                _hiddenFrom = null;
+                _hiddenDesires = null;
+            }
             if (_realTour == null) return;
             var c = Container();
             if (c != null) c._Tour_k__BackingField = _realTour;

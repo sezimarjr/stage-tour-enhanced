@@ -78,7 +78,7 @@ namespace StageTourEnhanced.Audio
             if (_stemByInfo.TryGetValue(info.Pointer, out var name)) return name;
             if (Time.unscaledTime < _nextLookup) return null;
             _nextLookup = Time.unscaledTime + 1f;
-            var gm = UnityEngine.Object.FindObjectOfType<RebirthClient.Gameplay.GameplayManager>();
+            var gm = GameScene.Gameplay;
             var arr = gm?._stems?._stemMutingInfo;
             if (arr == null) return null;
             if (gm.Pointer != _stemsFor) { _stemByInfo.Clear(); _stemsFor = gm.Pointer; }

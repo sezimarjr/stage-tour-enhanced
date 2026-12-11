@@ -15,6 +15,11 @@ namespace StageTourEnhanced.Charts
 
         public string SourcePath;
         public bool IsSng;
+        /// Rock Band CON package song: files come from the package, audio from one multitrack .mogg.
+        public bool IsCon => Rb != null;
+        public RbSong Rb;
+        /// Why this song can't be played, if it can't (e.g. encrypted Rock Band DLC audio).
+        public string Problem;
         public SongIni Ini;
         public string Id;
         public string ChartFileName;
@@ -22,6 +27,41 @@ namespace StageTourEnhanced.Charts
         public string AlbumArtFileName;
 
         private SngPackage _sng;
+        private ConPackage _con;
+
+        /// Every song at a path: one for an .sng file or song folder, any number for a Rock Band CON package.
+        public static List<CustomSong> OpenAll(string path)
+        {
+            if (File.Exists(path) && !path.EndsWith(".sng", StringComparison.OrdinalIgnoreCase) && ConPackage.LooksLikeCon(path))
+                return OpenCon(path);
+            return new List<CustomSong> { Open(path) };
+        }
+
+        public static List<CustomSong> OpenCon(string path)
+        {
+            var pkg = ConPackage.Open(path);
+            var dta = pkg.Find("songs/songs.dta") ?? throw new InvalidDataException($"{path}: no songs/songs.dta (not a Rock Band song package)");
+            var list = new List<CustomSong>();
+            foreach (var rb in RbSong.ReadAll(pkg.Read(dta.Name)))
+            {
+                if (!pkg.Has(rb.MidiPath)) continue;
+                var s = new CustomSong { SourcePath = path, Rb = rb, _con = pkg };
+                s.Ini = SongIni.FromMetadata(rb.IniValues());
+                s.ChartFileName = rb.MidiPath;
+                s.AlbumArtFileName = pkg.Has(rb.ArtPath) ? rb.ArtPath : null;
+                s.Id = "custom_" + ShortHash(s.ReadFile(s.ChartFileName));
+                if (!pkg.Has(rb.MoggPath)) s.Problem = "no .mogg audio in the package";
+                else
+                {
+                    var head = pkg.ReadStart(rb.MoggPath, 8);
+                    if (head.Length < 8 || BitConverter.ToInt32(head, 0) != 0x0A)
+                        s.Problem = "its audio is encrypted (official Rock Band DLC); only unencrypted customs can be played";
+                }
+                list.Add(s);
+            }
+            if (list.Count == 0) throw new InvalidDataException($"{path}: no songs with a chart in this package");
+            return list;
+        }
 
         public static CustomSong Open(string path)
         {
@@ -65,7 +105,21 @@ namespace StageTourEnhanced.Charts
         }
 
         public byte[] ReadFile(string name) =>
-            name == null ? null : IsSng ? _sng.Read(name) : File.ReadAllBytes(Path.Combine(SourcePath, name));
+            name == null ? null : IsSng ? _sng.Read(name) : _con != null ? _con.Read(name) : File.ReadAllBytes(Path.Combine(SourcePath, name));
+
+        /// The song's .mogg if it's a Rock Band song whose audio can be played (not encrypted).
+        public byte[] ReadMoggOgg(out int oggStart)
+        {
+            oggStart = 0;
+            if (_con == null || !_con.Has(Rb.MoggPath)) return null;
+            var mogg = _con.Read(Rb.MoggPath);
+            if (mogg.Length < 8) return null;
+            int version = BitConverter.ToInt32(mogg, 0);
+            if (version != 0x0A) throw new InvalidDataException($"{Ini.Name}: the audio is encrypted (official Rock Band DLC), only customs can be played");
+            oggStart = BitConverter.ToInt32(mogg, 4);
+            if (oggStart <= 0 || oggStart >= mogg.Length) throw new InvalidDataException($"{Ini.Name}: broken .mogg");
+            return mogg;
+        }
 
         public ChartData ReadChart()
         {

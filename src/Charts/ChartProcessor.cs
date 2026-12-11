@@ -49,6 +49,8 @@ namespace StageTourEnhanced.Charts
         public TempoMap Tempo;
         public readonly Dictionary<Part, FretPartOut> Frets = new();
         public DrumPartOut Drums;
+        /// Gamepad/keyboard charts made from the guitar chart (PadLaneMask bits).
+        public FretPartOut FourPad, FivePad;
         public readonly List<(long micros, string name)> Sections = new();
         public VocalsOut Vocals;
         public long LastNoteMicros;
@@ -72,6 +74,12 @@ namespace StageTourEnhanced.Charts
                 fp.Solos.AddRange(Ranges(data.Solos, part, tempo));
                 outp.Frets[part] = fp;
             }
+
+            var padSource = outp.Frets.TryGetValue(Part.Guitar, out var lead) ? lead
+                          : outp.Frets.TryGetValue(Part.Rhythm, out var rhy) ? rhy
+                          : outp.Frets.TryGetValue(Part.Bass, out var bas) ? bas : null;
+            outp.FourPad = PadConverter.Convert(padSource, 4);
+            outp.FivePad = PadConverter.Convert(padSource, 5);
 
             if (data.Drums.Values.Any(d => !d.IsEmpty))
             {

@@ -145,6 +145,11 @@ namespace StageTourEnhanced.Audio
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var decoded = new Dictionary<string, PcmBuffer>(StringComparer.OrdinalIgnoreCase);
+            if (song.IsCon)
+            {
+                try { foreach (var kv in DecodeMogg(core, song)) decoded[kv.Key] = kv.Value; }
+                catch (Exception e) { Plugin.L.LogWarning($"[audio] {song.Ini.Name}: could not decode the .mogg: {e.Message}"); }
+            }
             foreach (var (stem, file) in song.Stems)
             {
                 try { decoded[stem] = Decode(core, song.ReadFile(file)); }
@@ -226,6 +231,132 @@ namespace StageTourEnhanced.Audio
                 finally { Fmod.FMOD_Sound_Unlock(sound, p1, p2, l1, l2); }
             }
             finally { Fmod.FMOD_Sound_Release(sound); }
+        }
+
+        /// A Rock Band .mogg is one Ogg Vorbis file with a channel per instrument track; songs.dta says
+        /// which channels are which instrument and their pan/volume. Each instrument becomes a stereo stem.
+        private static Dictionary<string, PcmBuffer> DecodeMogg(IntPtr core, CustomSong song)
+        {
+            var result = new Dictionary<string, PcmBuffer>(StringComparer.OrdinalIgnoreCase);
+            var mogg = song.ReadMoggOgg(out int start);
+            if (mogg == null) return result;
+            IntPtr sound;
+            fixed (byte* p = mogg)
+            {
+                var ex = Fmod.CREATESOUNDEXINFO.Create();
+                ex.length = (uint)(mogg.Length - start);
+                Fmod.Check(Fmod.FMOD_System_CreateSound(core, p + start, Fmod.OPENMEMORY | Fmod.OPENONLY | Fmod.ACCURATETIME | Fmod.LOOP_OFF | Fmod.MODE_2D, ref ex, out sound), "mogg createSound");
+                try
+                {
+                    Fmod.Check(Fmod.FMOD_Sound_GetFormat(sound, out _, out int format, out int channels, out int bits), "mogg getFormat");
+                    Fmod.FMOD_Sound_GetDefaults(sound, out float freq, out _);
+                    Fmod.FMOD_Sound_GetLength(sound, out uint lengthFrames, Fmod.TIMEUNIT_PCM);
+                    int bps = Math.Max(1, bits / 8);
+
+                    // Which stem each channel feeds, with its left/right gain. songs.dta numbers channels in
+                    // the order they're stored; order[] undoes any speaker reordering FMOD does on decode.
+                    var map = song.Rb.Channels;
+                    var order = ChannelOrder(core, channels);
+                    var stemIndex = new int[channels]; var gl = new float[channels]; var gr = new float[channels];
+                    var stemNames = new List<string>();
+                    for (int c = 0; c < channels; c++)
+                    {
+                        int src = order != null ? order[c] : c;
+                        var info = src < map.Count ? map[src] : new Charts.RbSong.Channel();
+                        if (info.Stem == "crowd") { stemIndex[c] = -1; continue; }
+                        int si = stemNames.IndexOf(info.Stem);
+                        if (si < 0) { si = stemNames.Count; stemNames.Add(info.Stem); }
+                        stemIndex[c] = si;
+                        float gain = (float)Math.Pow(10, Math.Clamp(info.VolDb, -96, 12) / 20.0);
+                        double pan = Math.Clamp(info.Pan, -1, 1);
+                        gl[c] = gain * (float)(pan <= 0 ? 1 : 1 - pan);
+                        gr[c] = gain * (float)(pan >= 0 ? 1 : 1 + pan);
+                    }
+                    long cap = Math.Max(1, (long)lengthFrames + 4096);
+                    var outs = new short[stemNames.Count][];
+                    for (int i = 0; i < outs.Length; i++) outs[i] = new short[cap * 2];
+
+                    const int chunkFrames = 16384;
+                    var chunk = new byte[chunkFrames * channels * bps];
+                    var samples = new short[chunkFrames * channels];
+                    var acc = new float[stemNames.Count * 2];
+                    long frame = 0;
+                    fixed (byte* cb = chunk)
+                    {
+                        while (frame < cap)
+                        {
+                            int r = Fmod.FMOD_Sound_ReadData(sound, cb, (uint)chunk.Length, out uint read);
+                            int got = (int)(read / (uint)(channels * bps));
+                            if (got <= 0) break;
+                            long o = 0;
+                            Convert(cb, (uint)(got * channels), format, samples, ref o);
+                            for (int f = 0; f < got && frame < cap; f++, frame++)
+                            {
+                                Array.Clear(acc, 0, acc.Length);
+                                int b = f * channels;
+                                for (int c = 0; c < channels; c++)
+                                {
+                                    int si = stemIndex[c];
+                                    if (si < 0) continue;
+                                    float v = samples[b + c];
+                                    acc[si * 2] += v * gl[c]; acc[si * 2 + 1] += v * gr[c];
+                                }
+                                for (int si = 0; si < outs.Length; si++)
+                                {
+                                    outs[si][frame * 2] = (short)Math.Clamp(acc[si * 2], short.MinValue, short.MaxValue);
+                                    outs[si][frame * 2 + 1] = (short)Math.Clamp(acc[si * 2 + 1], short.MinValue, short.MaxValue);
+                                }
+                            }
+                            if (r != Fmod.OK) break; // end of file
+                        }
+                    }
+                    for (int i = 0; i < outs.Length; i++)
+                    {
+                        var a = outs[i];
+                        if (frame * 2 < a.Length) Array.Resize(ref a, (int)(frame * 2));
+                        result[stemNames[i]] = new PcmBuffer(a, 2, (int)freq);
+                    }
+                    Plugin.L.LogInfo($"[audio] {song.Ini.Name}: .mogg has {channels} channels at {freq} Hz -> {string.Join(", ", stemNames)}");
+                }
+                finally { Fmod.FMOD_Sound_Release(sound); }
+            }
+            return result;
+        }
+
+        private static readonly Dictionary<int, int[]> _orders = new();
+
+        /// For 3-8 channel Vorbis, which stored channel each decoded channel is (null = same order).
+        /// Found by decoding a tiny file whose channel k plays at k+1 times the volume of channel 0.
+        private static int[] ChannelOrder(IntPtr core, int channels)
+        {
+            if (channels < 3 || channels > 8) return null;
+            lock (_orders)
+            {
+                if (_orders.TryGetValue(channels, out var known)) return known;
+                int[] result = null;
+                try
+                {
+                    using var res = typeof(CustomAudio).Assembly.GetManifestResourceStream($"calib.calib{channels}.ogg");
+                    if (res == null) throw new InvalidOperationException("calibration file missing");
+                    var data = new byte[res.Length];
+                    for (int off = 0, r; off < data.Length && (r = res.Read(data, off, data.Length - off)) > 0; off += r) { }
+                    var pcm = DecodeWithFmod(core, data);
+                    if (pcm.Channels != channels) throw new InvalidOperationException($"decoded {pcm.Channels} channels");
+                    var rms = new double[channels];
+                    long from = Math.Min(pcm.Frames / 4, 4000), to = Math.Min(pcm.Frames, from + 10000);
+                    for (long f = from; f < to; f++) for (int c = 0; c < channels; c++) { double v = pcm.Samples[f * channels + c]; rms[c] += v * v; }
+                    var byLoudness = Enumerable.Range(0, channels).OrderBy(c => rms[c]).ToArray(); // quietest = stored channel 0
+                    var order = new int[channels];
+                    for (int rank = 0; rank < channels; rank++) order[byLoudness[rank]] = rank;
+                    bool same = true;
+                    for (int c = 0; c < channels; c++) if (order[c] != c) same = false;
+                    result = same ? null : order;
+                    Plugin.L.LogInfo($"[audio] {channels}-channel Vorbis decodes in {(same ? "stored order" : "order " + string.Join(",", order))}");
+                }
+                catch (Exception e) { Plugin.L.LogWarning($"[audio] couldn't check {channels}-channel order: {e.Message}"); }
+                _orders[channels] = result;
+                return result;
+            }
         }
 
         private static void Convert(byte* c, uint samples, int format, short[] dst, ref long o)

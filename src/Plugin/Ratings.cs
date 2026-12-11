@@ -35,6 +35,8 @@ namespace StageTourEnhanced
                     bandParts.Add(ExpertRating(d));
                 }
             }
+            if (pc.FourPad != null) { var g = Pad(pc.FourPad); if (g.Count > 0) root["FourLanePad"] = g; }
+            if (pc.FivePad != null) { var g = Pad(pc.FivePad); if (g.Count > 0) root["FiveLanePad"] = g; }
             if (pc.Vocals != null && pc.Vocals.HasPitchedLead)
             {
                 var notes = pc.Vocals.Parts[0].Notes.Where(n => n.End > n.Start).OrderBy(n => n.Start).ToList();
@@ -93,6 +95,45 @@ namespace StageTourEnhanced
                     ["Strumming"] = Round(Scale(strum)),
                     ["Tapping"] = Round(Scale(taps * 2)),
                     ["Chording"] = Round(Math.Min(7, chords * 7)),
+                };
+            }
+            return group;
+        }
+
+        private static JsonObject Pad(FretPartOut part)
+        {
+            var group = new JsonObject();
+            for (int d = 0; d < 4; d++)
+            {
+                var notes = part.Diffs[d];
+                if (notes.Count < 2) continue;
+                double secs = Math.Max(1, (notes[^1].Micros - notes[0].Micros) / 1e6);
+                double density = notes.Count / secs;
+                var times = notes.Select(n => n.Micros).ToList();
+                double peak = PeakPerSecond(times);
+                double chords = notes.Count(n => BitOperations.PopCount(n.Mask) > 1) / (double)notes.Count;
+                double sustains = notes.Count(n => n.Sustains.Count > 0) / (double)notes.Count;
+                // Rhythm: how uneven the gaps between notes are (syncopation is harder to read).
+                double rhythm = 0;
+                if (notes.Count > 2)
+                {
+                    var gaps = times.Zip(times.Skip(1), (a, b) => (double)(b - a)).Where(g => g > 0).ToList();
+                    if (gaps.Count > 1)
+                    {
+                        double mean = gaps.Average();
+                        double sd = Math.Sqrt(gaps.Sum(g => (g - mean) * (g - mean)) / gaps.Count);
+                        rhythm = Math.Min(7, sd / Math.Max(1, mean) * 4);
+                    }
+                }
+                double rating = Scale(density * 0.6 + peak * 0.3) + chords * 1.2 + rhythm * 0.1;
+                group[DiffNames[d]] = new JsonObject
+                {
+                    ["Rating"] = Round(Math.Min(7, rating)),
+                    ["Density"] = Round(Scale(density)),
+                    ["Peak"] = Round(Scale(peak)),
+                    ["Sustains"] = Round(Math.Min(7, sustains * 7)),
+                    ["Chords"] = Round(Math.Min(7, chords * 7)),
+                    ["Rhythms"] = Round(rhythm),
                 };
             }
             return group;
