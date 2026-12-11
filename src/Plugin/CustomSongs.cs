@@ -305,6 +305,17 @@ namespace StageTourEnhanced
                     FakeNodes[id] = node;
                     Trace.Write($"node: placeholder for {id}");
                 }
+                else
+                {
+                    // The node outlives every scene, but its art can still be destroyed under it: reload art that
+                    // was there and is gone (a destroyed texture compares equal to null), so the cover comes back.
+                    var art = node._AlbumArt_k__BackingField;
+                    if (!ReferenceEquals(art, null) && art == null)
+                    {
+                        node._AlbumArt_k__BackingField = LoadAlbumArt(ById[id].Song);
+                        Trace.Write($"node: album art reloaded for {id}");
+                    }
+                }
                 __result = node;
             }
             catch (Exception ex)
@@ -323,7 +334,11 @@ namespace StageTourEnhanced
                 if (bytes == null) return null;
                 var tex = new UnityEngine.Texture2D(2, 2);
                 if (!ImageLoader.Load(tex, bytes)) return null;
-                UnityEngine.Object.DontDestroyOnLoad(tex);
+                // Only our placeholder SongNode references this texture, and the game can't see that reference:
+                // without this flag the Resources.UnloadUnusedAssets() the game runs while loading a venue destroys
+                // it, and every custom song's cover disappears after the first song is played.
+                // (DontDestroyOnLoad only keeps scene objects; it doesn't protect an asset like this one.)
+                tex.hideFlags = UnityEngine.HideFlags.DontUnloadUnusedAsset;
                 return tex;
             }
             catch (Exception ex) { Plugin.L.LogWarning($"Album art for {song.Ini.Name}: {ex.Message}"); return null; }
