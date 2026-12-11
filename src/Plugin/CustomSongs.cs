@@ -132,15 +132,20 @@ namespace StageTourEnhanced
                 var genres = root["Genres"] as JsonObject;
 
                 int added = 0, skipped = 0;
+                // The game files genres by lower-case name, so "Ballad", "BALLAD" and its own "ballad" are one genre.
+                // Use one spelling per genre (the game's own if it has it), or its song list fails to load at all.
+                var genreNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                if (genres != null) foreach (var kv in genres) if (!genreNames.ContainsKey(kv.Key.Trim())) genreNames[kv.Key.Trim()] = kv.Key;
                 foreach (var (id, e) in ById)
                 {
                     // One odd song (missing tempo, strange numbers in its song.ini...) must never hide the rest.
                     try
                     {
-                        var node = BuildManifestEntry(e);
+                        var raw = GenreOf(e);
+                        if (!genreNames.TryGetValue(raw, out var g)) { g = raw; genreNames[raw] = raw; }
+                        var node = BuildManifestEntry(e, g);
                         node.ToJsonString(); // throws here, not later for the whole list, if the entry can't be written
                         songs[id] = node;
-                        var g = GenreOf(e);
                         if (genres != null && !genres.ContainsKey(g)) genres[g] = new JsonArray();
                         added++;
                     }
@@ -169,10 +174,10 @@ namespace StageTourEnhanced
         private static string GenreOf(Entry e)
         {
             var g = e.Song.Ini.Genre;
-            return string.IsNullOrWhiteSpace(g) ? "Custom" : g.Trim();
+            return string.IsNullOrWhiteSpace(g) ? "Custom" : System.Text.RegularExpressions.Regex.Replace(g.Trim(), @"\s+", " ");
         }
 
-        private static JsonObject BuildManifestEntry(Entry e)
+        private static JsonObject BuildManifestEntry(Entry e, string genre)
         {
             var ini = e.Song.Ini;
             long preview = ini.PreviewStartMs > 0 ? ini.PreviewStartMs : e.LengthMs * 3 / 10;
@@ -187,7 +192,7 @@ namespace StageTourEnhanced
                     ["Name"] = ini.Name ?? Path.GetFileNameWithoutExtension(e.Song.SourcePath),
                     ["Artist"] = ini.Artist ?? "",
                     ["Album"] = ini.Album ?? "",
-                    ["Genre"] = new JsonArray(GenreOf(e)),
+                    ["Genre"] = new JsonArray(genre),
                     ["Year"] = ini.Year,
                     ["AlbumTrack"] = ini.GetInt("album_track", 0),
                     ["SongLength"] = e.LengthMs,
