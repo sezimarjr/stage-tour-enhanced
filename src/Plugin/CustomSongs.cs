@@ -129,7 +129,7 @@ namespace StageTourEnhanced
                 var json = Encoding.UTF8.GetString(new ReadOnlySpan<byte>(ptr, len)).TrimStart('﻿');
                 var root = JsonNode.Parse(json)!.AsObject();
                 var songs = root["Songs"]!.AsObject();
-                var genres = root["Genres"] as JsonObject;
+                var genres = new GenreKeys(root["Genres"] as JsonObject);
 
                 int added = 0, skipped = 0;
                 foreach (var (id, e) in ById)
@@ -137,11 +137,11 @@ namespace StageTourEnhanced
                     // One odd song (missing tempo, strange numbers in its song.ini...) must never hide the rest.
                     try
                     {
-                        var node = BuildManifestEntry(e);
+                        var g = genres.Resolve(GenreOf(e));
+                        var node = BuildManifestEntry(e, g);
                         node.ToJsonString(); // throws here, not later for the whole list, if the entry can't be written
                         songs[id] = node;
-                        var g = GenreOf(e);
-                        if (genres != null && !genres.ContainsKey(g)) genres[g] = new JsonArray();
+                        genres.Add(g);
                         added++;
                     }
                     catch (Exception ex)
@@ -172,7 +172,7 @@ namespace StageTourEnhanced
             return string.IsNullOrWhiteSpace(g) ? "Custom" : g.Trim();
         }
 
-        private static JsonObject BuildManifestEntry(Entry e)
+        private static JsonObject BuildManifestEntry(Entry e, string genre)
         {
             var ini = e.Song.Ini;
             long preview = ini.PreviewStartMs > 0 ? ini.PreviewStartMs : e.LengthMs * 3 / 10;
@@ -187,7 +187,7 @@ namespace StageTourEnhanced
                     ["Name"] = ini.Name ?? Path.GetFileNameWithoutExtension(e.Song.SourcePath),
                     ["Artist"] = ini.Artist ?? "",
                     ["Album"] = ini.Album ?? "",
-                    ["Genre"] = new JsonArray(GenreOf(e)),
+                    ["Genre"] = new JsonArray(genre),
                     ["Year"] = ini.Year,
                     ["AlbumTrack"] = ini.GetInt("album_track", 0),
                     ["SongLength"] = e.LengthMs,
