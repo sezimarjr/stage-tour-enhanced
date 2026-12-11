@@ -349,7 +349,7 @@ namespace StageTourEnhanced
             if (to == null) return;
             from.Held.Remove(a);
             float now = _st;
-            if (a == Attack.Whammy && to.Drums) a = Attack.AmpOverload; // drums have no whammy bar
+            if (a == Attack.Whammy && (to.Drums || to.Pad)) a = Attack.AmpOverload; // drums and arcade have no whammy bar
             switch (a)
             {
                 case Attack.LeftyFlip: to.LeftyUntil = now + 7f; break;
@@ -358,7 +358,7 @@ namespace StageTourEnhanced
                 case Attack.Whammy:
                     to.WhammyActive = true; to.WhammyProgress = 0f; to.LastWhammyValue = float.NaN; to.WhammyUntil = now + 10f; break;
                 case Attack.BrokenString:
-                    to.BrokenLane = to.Drums ? 1 + _rng.Next(4) : _rng.Next(5);
+                    to.BrokenLane = to.Drums ? 1 + _rng.Next(4) : to.Pad ? _rng.Next(4) : _rng.Next(5); // arcade: lanes 1-4 exist on both 4- and 5-lane
                     to.BrokenTaps = 0; to.BrokenDown = false; to.BrokenUntil = now + 10f; break;
                 case Attack.Steal:
                     if (to.Held.Count > 0 && to != from)
@@ -401,6 +401,7 @@ namespace StageTourEnhanced
         public static string LaneName(Fighter f, int lane)
         {
             if (f.Drums) return lane switch { 1 => "RED", 2 => "YELLOW", 3 => "BLUE", 4 => "GREEN", _ => "?" };
+            if (f.Pad) return "LANE " + (lane + 1);
             return lane switch { 0 => "GREEN", 1 => "RED", 2 => "YELLOW", 3 => "BLUE", 4 => "ORANGE", _ => "?" };
         }
 

@@ -245,7 +245,9 @@ namespace StageTourEnhanced.Audio
             {
                 var ex = Fmod.CREATESOUNDEXINFO.Create();
                 ex.length = (uint)(mogg.Length - start);
-                Fmod.Check(Fmod.FMOD_System_CreateSound(core, p + start, Fmod.OPENMEMORY | Fmod.OPENONLY | Fmod.ACCURATETIME | Fmod.LOOP_OFF | Fmod.MODE_2D, ref ex, out sound), "mogg createSound");
+                // Decoded whole into an FMOD sample and read through Sound.Lock, the same way as every other
+                // custom song: the game's FMOD build doesn't export Sound.readData.
+                Fmod.Check(Fmod.FMOD_System_CreateSound(core, p + start, Fmod.OPENMEMORY | Fmod.CREATESAMPLE | Fmod.ACCURATETIME | Fmod.LOOP_OFF | Fmod.MODE_2D, ref ex, out sound), "mogg createSound");
                 try
                 {
                     Fmod.Check(Fmod.FMOD_Sound_GetFormat(sound, out _, out int format, out int channels, out int bits), "mogg getFormat");
@@ -276,40 +278,45 @@ namespace StageTourEnhanced.Audio
                     var outs = new short[stemNames.Count][];
                     for (int i = 0; i < outs.Length; i++) outs[i] = new short[cap * 2];
 
-                    const int chunkFrames = 16384;
-                    var chunk = new byte[chunkFrames * channels * bps];
-                    var samples = new short[chunkFrames * channels];
-                    var acc = new float[stemNames.Count * 2];
+                    Fmod.Check(Fmod.FMOD_Sound_GetLength(sound, out uint byteLen, Fmod.TIMEUNIT_PCMBYTES), "mogg getLength");
+                    Fmod.Check(Fmod.FMOD_Sound_Lock(sound, 0, byteLen, out var p1, out var p2, out uint l1, out uint l2), "mogg lock");
                     long frame = 0;
-                    fixed (byte* cb = chunk)
+                    try
                     {
-                        while (frame < cap)
+                        const int chunkFrames = 16384;
+                        var samples = new short[chunkFrames * channels];
+                        var acc = new float[stemNames.Count * 2];
+                        int frameBytes = channels * bps;
+                        foreach (var (basePtr, len) in new[] { (p1, l1), (p2, l2) })
                         {
-                            int r = Fmod.FMOD_Sound_ReadData(sound, cb, (uint)chunk.Length, out uint read);
-                            int got = (int)(read / (uint)(channels * bps));
-                            if (got <= 0) break;
-                            long o = 0;
-                            Convert(cb, (uint)(got * channels), format, samples, ref o);
-                            for (int f = 0; f < got && frame < cap; f++, frame++)
+                            if (basePtr == IntPtr.Zero || len == 0) continue;
+                            long partFrames = len / (uint)frameBytes;
+                            for (long done = 0; done < partFrames && frame < cap; done += chunkFrames)
                             {
-                                Array.Clear(acc, 0, acc.Length);
-                                int b = f * channels;
-                                for (int c = 0; c < channels; c++)
+                                int got = (int)Math.Min(chunkFrames, partFrames - done);
+                                long o = 0;
+                                Convert((byte*)basePtr + done * frameBytes, (uint)(got * channels), format, samples, ref o);
+                                for (int f = 0; f < got && frame < cap; f++, frame++)
                                 {
-                                    int si = stemIndex[c];
-                                    if (si < 0) continue;
-                                    float v = samples[b + c];
-                                    acc[si * 2] += v * gl[c]; acc[si * 2 + 1] += v * gr[c];
-                                }
-                                for (int si = 0; si < outs.Length; si++)
-                                {
-                                    outs[si][frame * 2] = (short)Math.Clamp(acc[si * 2], short.MinValue, short.MaxValue);
-                                    outs[si][frame * 2 + 1] = (short)Math.Clamp(acc[si * 2 + 1], short.MinValue, short.MaxValue);
+                                    Array.Clear(acc, 0, acc.Length);
+                                    int bi = f * channels;
+                                    for (int c = 0; c < channels; c++)
+                                    {
+                                        int si = stemIndex[c];
+                                        if (si < 0) continue;
+                                        float v = samples[bi + c];
+                                        acc[si * 2] += v * gl[c]; acc[si * 2 + 1] += v * gr[c];
+                                    }
+                                    for (int si = 0; si < outs.Length; si++)
+                                    {
+                                        outs[si][frame * 2] = (short)Math.Clamp(acc[si * 2], short.MinValue, short.MaxValue);
+                                        outs[si][frame * 2 + 1] = (short)Math.Clamp(acc[si * 2 + 1], short.MinValue, short.MaxValue);
+                                    }
                                 }
                             }
-                            if (r != Fmod.OK) break; // end of file
                         }
                     }
+                    finally { Fmod.FMOD_Sound_Unlock(sound, p1, p2, l1, l2); }
                     for (int i = 0; i < outs.Length; i++)
                     {
                         var a = outs[i];
