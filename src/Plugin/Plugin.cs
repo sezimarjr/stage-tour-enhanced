@@ -35,6 +35,7 @@ namespace StageTourEnhanced
             ApiGuard.Apply(harmony);
             CustomSongs.Init(Config, harmony);
             Keybinds.Init(Config, harmony);
+            NoStrum.Init(Config, harmony);
             ModMenu.Init(harmony);
             CoopNet.Init(harmony);
             Audio.AudioOptions.Init(Config, harmony);
